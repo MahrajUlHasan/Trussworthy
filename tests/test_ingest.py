@@ -2,6 +2,8 @@ import json
 import sqlite3
 
 import ifcopenshell.api.aggregate
+import ifcopenshell.api.context
+import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.owner
 import ifcopenshell.api.project
@@ -10,6 +12,7 @@ import ifcopenshell.api.root
 import ifcopenshell.api.spatial
 import ifcopenshell.api.type
 import ifcopenshell.api.unit
+import numpy as np
 import pytest
 
 from trussworthy.ingest import ingest
@@ -43,6 +46,15 @@ def build_model(schema: str):
     wall = create(f, ifc_class="IfcWall", name="Wall 1")
     ifcopenshell.api.type.assign_type(f, related_objects=[wall], relating_type=wall_type)
     ifcopenshell.api.spatial.assign_container(f, products=[wall], relating_structure=storey)
+    # 5 m x 0.2 m x 3 m body, rotated 30 degrees in plan and standing on the storey at z = 3 m.
+    model_ctx = ifcopenshell.api.context.add_context(f, context_type="Model")
+    body = ifcopenshell.api.context.add_context(f, context_type="Model", context_identifier="Body",
+                                                target_view="MODEL_VIEW", parent=model_ctx)
+    rep = ifcopenshell.api.geometry.add_wall_representation(f, context=body, length=5.0, height=3.0, thickness=0.2)
+    ifcopenshell.api.geometry.assign_representation(f, product=wall, representation=rep)
+    a = np.radians(30)
+    placement = np.array([[np.cos(a), -np.sin(a), 0, 0], [np.sin(a), np.cos(a), 0, 0], [0, 0, 1, 3.0], [0, 0, 0, 1]])
+    ifcopenshell.api.geometry.edit_object_placement(f, product=wall, matrix=placement)
     proxy = create(f, ifc_class="IfcBuildingElementProxy", name="Mystery box")
     create(f, ifc_class="IfcOpeningElement")
     return f, wall, proxy
@@ -68,7 +80,9 @@ def test_ingest(tmp_path, schema):
     assert (w["storey"], w["storey_elevation_m"]) == ("Level 1", 3.0)  # 3000 mm normalized to meters
     assert w["materials"] == "Concrete"  # inherited from the type
     assert json.loads(w["psets"])["Pset_WallCommon"]["FireRating"] == "EI60"
+    size = [w[c] for c in ("length_m", "width_m", "height_m", "z_min_m")]
+    assert size == pytest.approx([5.0, 0.2, 3.0, 3.0], abs=1e-6)  # the 30 degree rotation must not change the footprint
 
     p = rows[proxy.GlobalId]
-    assert (p["ifc_class"], p["storey"], p["storey_elevation_m"], p["materials"]) == (
-        "IfcBuildingElementProxy", None, None, None)
+    assert (p["ifc_class"], p["storey"], p["storey_elevation_m"], p["materials"], p["length_m"]) == (
+        "IfcBuildingElementProxy", None, None, None, None)  # no body, so no size

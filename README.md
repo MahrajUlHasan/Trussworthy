@@ -33,6 +33,11 @@ Openings and other feature elements are skipped.
 | `storey`, `storey_elevation_m` | Containing storey, found through aggregates; elevation in meters |
 | `materials` | Material names, including ones inherited from the type |
 | `psets` | Property and quantity sets as JSON, including inherited ones, in the model's own units |
+| `length_m`, `width_m` | Longer and shorter side of the element's footprint, measured along its own axes so rotation doesn't matter |
+| `height_m`, `z_min_m` | Vertical extent and lowest point in world coordinates |
+
+Sizes come from the element's body geometry with openings ignored. Elements without a body get empty sizes. There is no
+volume column: many real meshes are open, and mesh volume is meaningless for them.
 
 Put IFC files under `data/`, which git ignores.
 
