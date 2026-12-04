@@ -36,6 +36,21 @@ Openings and other feature elements are skipped.
 
 Put IFC files under `data/`, which git ignores.
 
+## Data sources
+
+The sample models are not stored in this repo. They are used unmodified, from these sources:
+
+| Files | Source | License |
+|---|---|---|
+| `Duplex_A_20110907.ifc` | BSI (2020) "Duplex Apartment Test Files," buildingSMART International, [Community-Sample-Test-Files](https://github.com/buildingsmart-community/Community-Sample-Test-Files) | CC BY 4.0 |
+| `Clinic_Architectural.ifc`, `Clinic_Structural.ifc` | BSI (2020) "Medical-Dental Test Files," buildingSMART International, [Community-Sample-Test-Files](https://github.com/buildingsmart-community/Community-Sample-Test-Files) | CC BY 4.0 |
+| `1807_EP_AR_v18.ifc` | © Esplan, [Community-Sample-Test-Files](https://github.com/buildingsmart-community/Community-Sample-Test-Files) | CC BY 4.0 |
+| `Building-Architecture.ifc`, `Building-Structural.ifc`, `Building-Hvac.ifc`, `Building-Landscaping.ifc` (IFC4 versions) | © buildingSMART International Ltd., [Certification-datasets](https://github.com/buildingSMART/Certification-datasets) | CC BY 4.0 |
+| `BasicHouse.ifc`, `AdvancedProject.ifc`, `LargeBuilding.ifc`, `TallBuilding.ifc` | © 2020 André Wisén, [bim-whale-ifc-samples](https://github.com/andrewisen/bim-whale-ifc-samples) | MIT |
+| `AC20-FZK-Haus.ifc`, `AC20-Institute-Var-2.ifc`, `AC-20-Smiley-West-10-Bldg.ifc` | Karlsruhe Institute of Technology (KIT), [KIT IFC Examples](https://www.ifcwiki.org/index.php?title=KIT_IFC_Examples) | Not stated by the source |
+
+Together they give 9,604 elements in 15 models, including 584 generic `IfcBuildingElementProxy` elements.
+
 ## Tests
 
 ```bash
