@@ -9,6 +9,7 @@ from pathlib import Path
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.element as ue
+import ifcopenshell.util.shape as us
 import ifcopenshell.util.unit as uu
 import numpy as np
 
@@ -28,11 +29,18 @@ CREATE TABLE IF NOT EXISTS elements (
     width_m REAL,  -- shorter side of the plan footprint
     height_m REAL,
     z_min_m REAL,  -- lowest point, in world coordinates
+    area_m2 REAL,  -- total surface area of the mesh
+    mesh_vertices INTEGER,  -- detail level: furniture and fixtures have many, walls and slabs few
+    n_openings INTEGER,  -- openings cut into this element (walls, slabs)
+    fills_opening INTEGER,  -- 1 if it sits in an opening (doors, windows)
+    n_connections INTEGER,  -- elements it is connected to (walls join walls)
+    n_parts INTEGER,  -- parts it is assembled from (roofs, stairs, curtain walls)
+    part_of_assembly INTEGER,  -- 1 if it is a part of another element (members, stair flights)
     PRIMARY KEY (model_id, global_id)
 )
 """
-# No volume: many real meshes are open, and the mesh-volume formula gives garbage for them.
-NO_GEOMETRY = dict.fromkeys(("length_m", "width_m", "height_m", "z_min_m"))
+# No volume: many real meshes are open, and the mesh-volume formula gives garbage for them. Surface area is fine.
+NO_GEOMETRY = dict.fromkeys(("length_m", "width_m", "height_m", "z_min_m", "area_m2", "mesh_vertices"))
 
 
 def measure(model: ifcopenshell.file, elements: list) -> dict[str, dict]:
@@ -57,6 +65,8 @@ def measure(model: ifcopenshell.file, elements: list) -> dict[str, dict]:
                 "width_m": footprint.min(),
                 "height_m": np.ptp(v[:, 2]),
                 "z_min_m": v[:, 2].min(),
+                "area_m2": us.get_area(shape.geometry),
+                "mesh_vertices": len(v),
             }
         if not it.next():
             return sizes
@@ -86,6 +96,11 @@ def extract_elements(model: ifcopenshell.file) -> list[dict]:
             "materials": "; ".join(dict.fromkeys(m.Name for m in ue.get_materials(el) if m.Name)) or None,
             "psets": json.dumps(psets, default=str),
             **sizes.get(el.GlobalId, NO_GEOMETRY),
+            "n_openings": len(el.HasOpenings),
+            "fills_opening": int(bool(el.FillsVoids)),
+            "n_connections": len(el.ConnectedTo) + len(el.ConnectedFrom),
+            "n_parts": sum(len(rel.RelatedObjects) for rel in el.IsDecomposedBy),
+            "part_of_assembly": int(bool(el.Decomposes)),
         })
     return rows
 
@@ -101,7 +116,8 @@ def ingest(ifc_path: Path, db_path: Path) -> int:
         con.executemany(
             "INSERT INTO elements VALUES (:model_id, :global_id, :ifc_class, :name, :type_name,"
             " :predefined_type, :storey, :storey_elevation_m, :materials, :psets,"
-            " :length_m, :width_m, :height_m, :z_min_m)",
+            " :length_m, :width_m, :height_m, :z_min_m, :area_m2, :mesh_vertices,"
+            " :n_openings, :fills_opening, :n_connections, :n_parts, :part_of_assembly)",
             rows,
         )
     con.close()
