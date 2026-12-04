@@ -35,6 +35,10 @@ Openings and other feature elements are skipped.
 | `psets` | Property and quantity sets as JSON, including inherited ones, in the model's own units |
 | `length_m`, `width_m` | Longer and shorter side of the element's footprint, measured along its own axes so rotation doesn't matter |
 | `height_m`, `z_min_m` | Vertical extent and lowest point in world coordinates |
+| `area_m2`, `mesh_vertices` | Surface area and number of points of the element's mesh |
+| `n_openings`, `fills_opening` | Openings cut into the element; whether it sits in an opening (doors, windows) |
+| `n_connections` | Elements it is explicitly connected to |
+| `n_parts`, `part_of_assembly` | Parts it is assembled from (roofs, stairs); whether it is part of an assembly |
 
 Sizes come from the element's body geometry with openings ignored. Elements without a body get empty sizes. There is no
 volume column: many real meshes are open, and mesh volume is meaningless for them.
@@ -48,26 +52,34 @@ python -m trussworthy.train --db data/elements.db
 mlflow ui --backend-store-uri sqlite:///mlflow.db   # browse the runs at http://127.0.0.1:5000
 ```
 
-The classifier predicts an element's IFC class from its size, height above the storey, materials and, optionally, its
-name and type name. It never sees the class itself, the type's class, the predefined type or property set names, since
-those give the answer away. Classes need at least 30 examples in at least 2 buildings.
+The classifier predicts an element's IFC class from its size and shape ratios, height above the storey, mesh detail,
+relationships (openings, connections, assemblies), materials and, optionally, its name and type name. It never sees
+the class itself, the type's class, the predefined type or property set names, since those give the answer away.
+Classes need at least 30 examples in at least 2 buildings.
 
 Each setup is scored with 5-fold cross-validation grouped by building, so the model is always tested on buildings it
-has not seen. The run logs its metrics, a per-class report, the fitted model and its guesses for the generic
-`IfcBuildingElementProxy` elements to MLflow.
+has not seen. The run logs its metrics, a per-class report, the fitted model, per-class confidence thresholds and its
+guesses for the generic `IfcBuildingElementProxy` elements to MLflow.
 
-Baseline on the 15 sample models (15 classes, 8,781 elements, held-out buildings):
+Results on the 15 sample models (15 classes, 8,781 elements, held-out buildings; ± is the spread across folds):
 
-| Model | Features | Macro-F1 | Accuracy |
-|---|---|---|---|
-| Logistic regression | sizes, materials | 0.29 | 0.40 |
-| Logistic regression | + names | 0.47 | 0.58 |
-| Gradient boosting | sizes, materials | **0.50** | **0.62** |
-| Gradient boosting | + names | 0.45 | 0.58 |
+| Model | Features | Macro-F1 | Accuracy | Confident suggestions |
+|---|---|---|---|---|
+| Logistic regression | no names | 0.44 ± 0.14 | 0.61 | 46% of elements, 95% right |
+| Logistic regression | + names | 0.57 ± 0.21 | 0.73 | 46% of elements, 96% right |
+| Gradient boosting | no names | **0.58 ± 0.14** | **0.75** | 60% of elements, 89% right |
+| Gradient boosting | + names | 0.53 ± 0.18 | 0.76 | 54% of elements, 95% right |
 
-Names help the linear model but hurt gradient boosting, which overfits to naming conventions that change from one
-author to the next. Doors, windows, footings and walls score 0.70 to 0.79 F1; roofs, coverings and flow terminals are
-still weak.
+The first baseline, with sizes and materials only, reached 0.50 macro-F1 and 0.62 accuracy. Walls (0.93 F1), windows
+(0.88), furniture (0.84) and doors (0.82) are now reliable; columns, railings and flow terminals are not.
+
+The model is overconfident on unseen buildings, so raw confidence is not trusted. Instead, each class gets its own
+threshold: the lowest confidence at which held-out predictions of that class were right at least 85% of the time.
+Classes that never reach 85% (beams, columns, railings, slabs, stairs, windows) are never suggested; the element is
+marked unsure instead.
+
+Known limit: many proxies in the sample models are things outside the 15 classes (cabinet handles, solar panels,
+cars, trees, people). The classifier still has to pick one of its 15 classes for them.
 
 ## Data sources
 
