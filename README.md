@@ -41,6 +41,34 @@ volume column: many real meshes are open, and mesh volume is meaningless for the
 
 Put IFC files under `data/`, which git ignores.
 
+## Train the element classifier
+
+```bash
+python -m trussworthy.train --db data/elements.db
+mlflow ui --backend-store-uri sqlite:///mlflow.db   # browse the runs at http://127.0.0.1:5000
+```
+
+The classifier predicts an element's IFC class from its size, height above the storey, materials and, optionally, its
+name and type name. It never sees the class itself, the type's class, the predefined type or property set names, since
+those give the answer away. Classes need at least 30 examples in at least 2 buildings.
+
+Each setup is scored with 5-fold cross-validation grouped by building, so the model is always tested on buildings it
+has not seen. The run logs its metrics, a per-class report, the fitted model and its guesses for the generic
+`IfcBuildingElementProxy` elements to MLflow.
+
+Baseline on the 15 sample models (15 classes, 8,781 elements, held-out buildings):
+
+| Model | Features | Macro-F1 | Accuracy |
+|---|---|---|---|
+| Logistic regression | sizes, materials | 0.29 | 0.40 |
+| Logistic regression | + names | 0.47 | 0.58 |
+| Gradient boosting | sizes, materials | **0.50** | **0.62** |
+| Gradient boosting | + names | 0.45 | 0.58 |
+
+Names help the linear model but hurt gradient boosting, which overfits to naming conventions that change from one
+author to the next. Doors, windows, footings and walls score 0.70 to 0.79 F1; roofs, coverings and flow terminals are
+still weak.
+
 ## Data sources
 
 The sample models are not stored in this repo. They are used unmodified, from these sources:

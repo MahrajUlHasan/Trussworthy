@@ -3,7 +3,7 @@ name = "trussworthy"
 version = "0.1.0"
 description = "Agentic AI copilot for BIM (IFC) models"
 requires-python = ">=3.11"
-dependencies = ["ifcopenshell>=0.9"]
+dependencies = ["ifcopenshell>=0.9", "numpy", "pandas", "scikit-learn", "mlflow>=3.18"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
