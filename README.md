@@ -72,8 +72,11 @@ Results on the 15 sample models (15 known classes + `Other`, 9,020 elements, hel
 | Logistic regression | + names | 0.55 | 0.71 | 35% of elements, 98% right |
 | Gradient boosting | no names | **0.56** | **0.73** | 49% of elements, 94% right |
 | Gradient boosting | + names | 0.53 | 0.73 | 46% of elements, 97% right |
+| PyTorch network (256 → 128) | no names | 0.45 | 0.62 | 44% of elements, 96% right |
+| PyTorch network (256 → 128) | + names | 0.54 | 0.69 | 52% of elements, 95% right |
 
-The first baseline, with sizes and materials only, reached 0.50 macro-F1 and 0.62 accuracy. Walls (0.93 F1), windows
+The PyTorch network trails gradient boosting, which is common for tabular data of this size. The first baseline, with
+sizes and materials only, reached 0.50 macro-F1 and 0.62 accuracy. Walls (0.93 F1), windows
 (0.88), furniture (0.84) and doors (0.82) are reliable; columns, railings and flow terminals are not.
 
 The model is overconfident on unseen buildings, so raw confidence is not trusted. Instead, each class gets its own
@@ -86,6 +89,28 @@ and people. The `Other` class is too thin to recognise them directly (its own F1
 confidence on unfamiliar objects. Checked against the proxies' type names, confidently wrong suggestions dropped from
 about 320 to about 120: solar panels and cars now come back unsure instead of "furniture". Cabinet handles are still
 confidently called flow terminals.
+
+## Serve the classifier
+
+```bash
+uvicorn trussworthy.api:create_app --factory    # run from the repo root; docs at http://127.0.0.1:8000/docs
+```
+
+The API serves the finished MLflow run with the best known-class macro-F1; set `MODEL_RUN_ID` to pin another run.
+
+```bash
+curl -X POST http://127.0.0.1:8000/classify -H "Content-Type: application/json" \
+  -d '[{"materials": "Concrete", "length_m": 6, "width_m": 0.2, "height_m": 3, "z_min_m": 0, "storey_elevation_m": 0, "n_openings": 2}]'
+```
+
+Each element is answered with its most likely class, the model's confidence, and `sure`, which is true only when the
+confidence passes that class's threshold:
+
+```json
+[{"label": "IfcWall", "confidence": 0.99, "sure": true}]
+```
+
+`GET /health` returns the run being served and its classes.
 
 ## Data sources
 
