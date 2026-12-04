@@ -18,6 +18,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 PROXY = "IfcBuildingElementProxy"
+OTHER = "Other"  # every labelled class too rare to learn on its own, so the model can say "none of the known classes"
 MIN_SAMPLES = 30  # rarer classes can't be learned or scored reliably
 MIN_BUILDINGS = 2  # a class seen in one building can never be scored on a held-out building
 TARGET_ACCURACY = 0.85  # only suggest a class when suggestions that confident were right this often
@@ -68,6 +69,17 @@ def pipeline(model: str, use_names: bool):
     return make_pipeline(ColumnTransformer(features, sparse_threshold=0), classifier)
 
 
+def learnable(labelled: pd.DataFrame) -> pd.Index:
+    stats = labelled.groupby("label")["building"].agg(["size", "nunique"])
+    return stats[(stats["size"] >= MIN_SAMPLES) & (stats["nunique"] >= MIN_BUILDINGS)].index
+
+
+def with_targets(labelled: pd.DataFrame) -> pd.DataFrame:
+    """Keep learnable classes, fold the rest into OTHER, and drop OTHER too if it is still not learnable."""
+    labelled = labelled.assign(label=labelled["label"].where(labelled["label"].isin(learnable(labelled)), OTHER))
+    return labelled[labelled["label"].isin(learnable(labelled))]
+
+
 def class_thresholds(pred: np.ndarray, confidence: np.ndarray, right: np.ndarray) -> dict[str, float]:
     """Per predicted class, the lowest confidence at which held-out predictions were right TARGET_ACCURACY of the time.
 
@@ -90,9 +102,7 @@ def is_sure(pred: np.ndarray, confidence: np.ndarray, thresholds: dict[str, floa
 
 def run(df: pd.DataFrame, model: str, use_names: bool) -> dict:
     """Cross-validate one setup, refit it on all labelled elements, and log both to MLflow."""
-    labelled = df[df["label"] != PROXY]
-    stats = labelled.groupby("label")["building"].agg(["size", "nunique"])
-    labelled = labelled[labelled["label"].isin(stats[(stats["size"] >= MIN_SAMPLES) & (stats["nunique"] >= MIN_BUILDINGS)].index)]
+    labelled = with_targets(df[df["label"] != PROXY])
     folds = GroupKFold(n_splits=min(5, labelled["building"].nunique()))
     with mlflow.start_run(run_name=f"{model}{'+names' if use_names else ''}"):
         mlflow.log_params({"model": model, "use_names": use_names, "min_samples": MIN_SAMPLES, "min_buildings": MIN_BUILDINGS,
@@ -106,8 +116,10 @@ def run(df: pd.DataFrame, model: str, use_names: bool) -> dict:
         thresholds = class_thresholds(pred, confidence, right)
         sure = is_sure(pred, confidence, thresholds)
         fold_f1 = [f1_score(y.iloc[test], pred[test], average="macro") for _, test in folds.split(labelled, y, groups)]
+        known = sorted(set(y) - {OTHER})
         metrics = {
             "macro_f1": f1_score(y, pred, average="macro"),
+            "macro_f1_known": f1_score(y, pred, labels=known, average="macro"),  # comparable with runs before OTHER existed
             "macro_f1_fold_std": float(np.std(fold_f1)),  # how much the score moves between folds
             "accuracy": accuracy_score(y, pred),
             "confident_classes": len(thresholds),
@@ -141,6 +153,7 @@ def main() -> None:
         for use_names in (False, True):
             r = run(df, model, use_names)
             print(f"{model:6} names={use_names!s:5}  macro-F1 {r['macro_f1']:.3f} ± {r['macro_f1_fold_std']:.3f}"
+                  f" (known classes {r['macro_f1_known']:.3f})"
                   f"  accuracy {r['accuracy']:.3f}  confident: {r['confident_coverage']:.0%} covered,"
                   f" {r['confident_accuracy']:.0%} right ({r['confident_classes']} classes)"
                   f"  proxies -> {r['proxy_guesses']}, {r['proxies_unsure']} unsure")

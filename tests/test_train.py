@@ -2,7 +2,7 @@ import mlflow
 import numpy as np
 import pandas as pd
 
-from trussworthy.train import class_thresholds, is_sure, prepare, run
+from trussworthy.train import OTHER, class_thresholds, is_sure, prepare, run, with_targets
 
 
 def test_run_learns_walls_from_doors(tmp_path, monkeypatch):
@@ -29,6 +29,18 @@ def test_run_learns_walls_from_doors(tmp_path, monkeypatch):
     assert result["thresholds"] == {"IfcDoor": 0.3, "IfcWall": 0.3}
     assert (result["confident_coverage"], result["confident_accuracy"]) == (1.0, 1.0)
     assert (result["proxy_guesses"], result["proxies_unsure"]) == ({"IfcWall": 1}, 0)  # wall-sized concrete proxy
+
+
+def test_rare_classes_fold_into_other():
+    def rows(label, n, buildings):
+        return [(label, f"B{i % buildings}") for i in range(n)]
+
+    df = pd.DataFrame(rows("IfcWall", 40, 2) + rows("IfcRamp", 15, 2) + rows("IfcChimney", 15, 2) + rows("IfcPlate", 40, 1),
+                      columns=["label", "building"])
+    # Ramp and chimney are too rare and the plate sits in one building, so all three become OTHER (70 rows, 2 buildings).
+    assert with_targets(df)["label"].value_counts().to_dict() == {OTHER: 70, "IfcWall": 40}
+    # With only one small rare class, OTHER itself is too small and is dropped.
+    assert set(with_targets(df[df["label"].isin(["IfcWall", "IfcRamp"])])["label"]) == {"IfcWall"}
 
 
 def test_class_thresholds_are_per_class():

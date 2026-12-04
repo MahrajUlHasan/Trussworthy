@@ -61,25 +61,31 @@ Each setup is scored with 5-fold cross-validation grouped by building, so the mo
 has not seen. The run logs its metrics, a per-class report, the fitted model, per-class confidence thresholds and its
 guesses for the generic `IfcBuildingElementProxy` elements to MLflow.
 
-Results on the 15 sample models (15 classes, 8,781 elements, held-out buildings; ± is the spread across folds):
+Classes too rare to learn on their own (curtain-wall plates, ramps, chimneys, ...) are pooled into one `Other` class,
+so the model can lean towards "none of the known classes".
 
-| Model | Features | Macro-F1 | Accuracy | Confident suggestions |
+Results on the 15 sample models (15 known classes + `Other`, 9,020 elements, held-out buildings):
+
+| Model | Features | Macro-F1, known classes | Accuracy | Confident suggestions |
 |---|---|---|---|---|
-| Logistic regression | no names | 0.44 ± 0.14 | 0.61 | 46% of elements, 95% right |
-| Logistic regression | + names | 0.57 ± 0.21 | 0.73 | 46% of elements, 96% right |
-| Gradient boosting | no names | **0.58 ± 0.14** | **0.75** | 60% of elements, 89% right |
-| Gradient boosting | + names | 0.53 ± 0.18 | 0.76 | 54% of elements, 95% right |
+| Logistic regression | no names | 0.43 | 0.59 | 38% of elements, 95% right |
+| Logistic regression | + names | 0.55 | 0.71 | 35% of elements, 98% right |
+| Gradient boosting | no names | **0.56** | **0.73** | 49% of elements, 94% right |
+| Gradient boosting | + names | 0.53 | 0.73 | 46% of elements, 97% right |
 
 The first baseline, with sizes and materials only, reached 0.50 macro-F1 and 0.62 accuracy. Walls (0.93 F1), windows
-(0.88), furniture (0.84) and doors (0.82) are now reliable; columns, railings and flow terminals are not.
+(0.88), furniture (0.84) and doors (0.82) are reliable; columns, railings and flow terminals are not.
 
 The model is overconfident on unseen buildings, so raw confidence is not trusted. Instead, each class gets its own
 threshold: the lowest confidence at which held-out predictions of that class were right at least 85% of the time.
 Classes that never reach 85% (beams, columns, railings, slabs, stairs, windows) are never suggested; the element is
 marked unsure instead.
 
-Known limit: many proxies in the sample models are things outside the 15 classes (cabinet handles, solar panels,
-cars, trees, people). The classifier still has to pick one of its 15 classes for them.
+Many proxies in the sample models are things outside the known classes: cabinet handles, solar panels, cars, trees
+and people. The `Other` class is too thin to recognise them directly (its own F1 is near 0), but it lowers the model's
+confidence on unfamiliar objects. Checked against the proxies' type names, confidently wrong suggestions dropped from
+about 320 to about 120: solar panels and cars now come back unsure instead of "furniture". Cabinet handles are still
+confidently called flow terminals.
 
 ## Data sources
 
