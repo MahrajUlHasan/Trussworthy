@@ -3,10 +3,14 @@ name = "trussworthy"
 version = "0.1.0"
 description = "Agentic AI copilot for BIM (IFC) models"
 requires-python = ">=3.11"
-dependencies = ["ifcopenshell>=0.9", "numpy", "pandas", "scikit-learn", "mlflow>=3.18"]
+dependencies = [
+    "ifcopenshell>=0.9", "numpy", "pandas", "scikit-learn", "mlflow>=3.18", "torch",
+    "fastapi>=0.165",  # needs the telemetry option used in api.py
+    "uvicorn",
+]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "httpx"]
 
 [build-system]
 requires = ["hatchling"]

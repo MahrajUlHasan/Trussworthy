@@ -17,6 +17,9 @@ from sklearn.model_selection import GroupKFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from trussworthy.mlp import TorchMLP
+
+EXPERIMENT = "element-classifier"
 PROXY = "IfcBuildingElementProxy"
 OTHER = "Other"  # every labelled class too rare to learn on its own, so the model can say "none of the known classes"
 MIN_SAMPLES = 30  # rarer classes can't be learned or scored reliably
@@ -30,12 +33,9 @@ NUMERIC = [
 ]
 
 
-def prepare(df: pd.DataFrame) -> pd.DataFrame:
+def features(df: pd.DataFrame) -> pd.DataFrame:
+    """Derived model inputs. Needs only element columns, so the API can use it on elements without a label."""
     df = df.copy()
-    df["label"] = df["ifc_class"].str.replace(r"(StandardCase|ElementedCase)$", "", regex=True)
-    # Discipline files of one building share a prefix (Clinic_*, Building-*), so they must land in the same fold.
-    # This also groups the two KIT AC20-* buildings, which only makes the split stricter.
-    df["building"] = df["model_id"].str.split(r"[_-]").str[0]
     # shortcut: z_min is in world coordinates and storey elevation is relative to the building; fine while buildings sit near z = 0.
     df["z_above_storey_m"] = df["z_min_m"] - df["storey_elevation_m"]
     length = df["length_m"].where(df["length_m"] > 0)  # avoid dividing by zero
@@ -43,6 +43,15 @@ def prepare(df: pd.DataFrame) -> pd.DataFrame:
     df["height_ratio"] = df["height_m"] / length  # >1 for columns, <0.1 for beams and slabs
     df["materials"] = df["materials"].fillna("")
     df["names"] = df["name"].fillna("") + " " + df["type_name"].fillna("")
+    return df
+
+
+def prepare(df: pd.DataFrame) -> pd.DataFrame:
+    df = features(df)
+    df["label"] = df["ifc_class"].str.replace(r"(StandardCase|ElementedCase)$", "", regex=True)
+    # Discipline files of one building share a prefix (Clinic_*, Building-*), so they must land in the same fold.
+    # This also groups the two KIT AC20-* buildings, which only makes the split stricter.
+    df["building"] = df["model_id"].str.split(r"[_-]").str[0]
     return df
 
 
@@ -65,6 +74,7 @@ def pipeline(model: str, use_names: bool):
     classifier = {
         "logreg": LogisticRegression(max_iter=3000, class_weight="balanced"),
         "hgb": HistGradientBoostingClassifier(class_weight="balanced", random_state=0),
+        "mlp": TorchMLP(),
     }[model]
     return make_pipeline(ColumnTransformer(features, sparse_threshold=0), classifier)
 
@@ -132,7 +142,7 @@ def run(df: pd.DataFrame, model: str, use_names: bool) -> dict:
 
         fitted = pipeline(model, use_names).fit(labelled, y)
         # skops (MLflow's safe format) only loads listed types. These are safe because we only load models we trained ourselves.
-        trusted = ["numpy.dtype", "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"]
+        trusted = ["numpy.dtype", "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor", "trussworthy.mlp.TorchMLP"]
         mlflow.sklearn.log_model(fitted, name="model", input_example=labelled.head(3), skops_trusted_types=trusted)
         proxies = df[df["label"] == PROXY]
         proxy_probs = fitted.predict_proba(proxies) if len(proxies) else np.empty((0, len(fitted.classes_)))
@@ -148,8 +158,8 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=Path("data/elements.db"))
     args = parser.parse_args()
     df = load(args.db)
-    mlflow.set_experiment("element-classifier")
-    for model in ("logreg", "hgb"):
+    mlflow.set_experiment(EXPERIMENT)
+    for model in ("logreg", "hgb", "mlp"):
         for use_names in (False, True):
             r = run(df, model, use_names)
             print(f"{model:6} names={use_names!s:5}  macro-F1 {r['macro_f1']:.3f} ± {r['macro_f1_fold_std']:.3f}"

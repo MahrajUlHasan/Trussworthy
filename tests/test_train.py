@@ -1,28 +1,20 @@
-import mlflow
 import numpy as np
 import pandas as pd
+import pytest
 
-from trussworthy.train import OTHER, class_thresholds, is_sure, prepare, run, with_targets
+from trussworthy.train import OTHER, class_thresholds, is_sure, run, with_targets
 
 
-def test_run_learns_walls_from_doors(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)  # keep MLflow's database and artifacts out of the repo
-    mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'mlflow.db'}")
-    rows = []
-    for b in range(5):  # five buildings, so every fold holds one out
-        for i in range(7):
-            rows.append(("IfcWallStandardCase", f"B{b}_x", "Wall", "Concrete", 4 + i, 0.2, 3.0))
-            rows.append(("IfcDoor", f"B{b}_x", "Door", "Wood", 0.9, 0.1, 2.1))
-    rows.append(("IfcBuildingElementProxy", "B0_x", "Thing", "Concrete", 5.0, 0.2, 3.0))
-    df = pd.DataFrame(rows, columns=["ifc_class", "model_id", "name", "materials", "length_m", "width_m", "height_m"])
-    df = prepare(df.assign(type_name=None, storey_elevation_m=0.0, z_min_m=0.0, area_m2=None, mesh_vertices=None,
-                           n_openings=0, fills_opening=0, n_connections=0, n_parts=0, part_of_assembly=0))
-
+def test_prepare(toy_elements):
+    df = toy_elements
     assert set(df["label"]) == {"IfcWall", "IfcDoor", "IfcBuildingElementProxy"}  # StandardCase folded into its base class
     assert df["building"].nunique() == 5
     assert df["height_ratio"].iloc[0] == 3.0 / 4  # height over footprint length
 
-    result = run(df, "logreg", use_names=False)
+
+@pytest.mark.parametrize("model", ["logreg", "mlp"])
+def test_run_learns_walls_from_doors(toy_elements, mlflow_tmp, model):
+    result = run(toy_elements, model, use_names=False)
     assert result["macro_f1"] == 1.0
     assert result["macro_f1_fold_std"] == 0.0
     # Every out-of-fold guess is right, so both classes pass at the lowest threshold and every element gets a suggestion.
