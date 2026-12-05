@@ -1,4 +1,8 @@
+import re
+import zlib
+
 import mlflow
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -10,6 +14,36 @@ def mlflow_tmp(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # keep MLflow's database and artifacts out of the repo
     mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'mlflow.db'}")
     mlflow.set_experiment(EXPERIMENT)
+
+
+class FakeEmbedder:
+    """Bag-of-words hashing: texts that share words get similar vectors. Same interface as fastembed, no model download."""
+
+    def _vector(self, text: str) -> np.ndarray:
+        v = np.zeros(64)
+        for word in re.findall(r"[a-z]+", text.lower()):
+            v[zlib.crc32(word.encode()) % 64] += 1
+        return v / (np.linalg.norm(v) or 1)
+
+    def passage_embed(self, texts):
+        return [self._vector(t) for t in texts]
+
+    def query_embed(self, text):
+        return [self._vector(text)]
+
+
+@pytest.fixture
+def fake_embedder() -> FakeEmbedder:
+    return FakeEmbedder()
+
+
+def element_row(**fields) -> dict:
+    """One `elements` table row with harmless defaults."""
+    row = dict.fromkeys(["name", "type_name", "predefined_type", "storey", "storey_elevation_m", "materials", "length_m",
+                         "width_m", "height_m", "z_min_m", "area_m2", "mesh_vertices"])
+    row.update(model_id="A", ifc_class="IfcWall", psets="{}", n_openings=0, fills_opening=0, n_connections=0, n_parts=0,
+               part_of_assembly=0)
+    return {**row, **fields}
 
 
 @pytest.fixture
