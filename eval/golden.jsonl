@@ -1,0 +1,42 @@
+{"id": "fzk-01", "model_id": "AC20-FZK-Haus", "question": "Which windows are on the ground floor?", "relevant": "ifc_class = 'IfcWindow' AND storey = 'Erdgeschoss'"}
+{"id": "fzk-02", "model_id": "AC20-FZK-Haus", "question": "Show me the roof rafters.", "relevant": "name LIKE 'Sparren%'"}
+{"id": "fzk-03", "model_id": "AC20-FZK-Haus", "question": "Which elements are made of wood?", "relevant": "materials LIKE '%Holz%'"}
+{"id": "fzk-04", "model_id": "AC20-FZK-Haus", "question": "Which walls are made of lightweight concrete?", "relevant": "ifc_class LIKE 'IfcWall%' AND materials LIKE '%Leichtbeton%'"}
+{"id": "fzk-05", "model_id": "AC20-FZK-Haus", "question": "Where are the doors?", "relevant": "ifc_class = 'IfcDoor'"}
+{"id": "fzk-06", "model_id": "AC20-FZK-Haus", "question": "Find the purlins that support the rafters.", "relevant": "name LIKE 'Pfette%'"}
+{"id": "fzk-07", "model_id": "AC20-FZK-Haus", "question": "Which walls have a thermal transmittance of 1.5?", "relevant": "ifc_class LIKE 'IfcWall%' AND json_extract(psets, '$.Pset_WallCommon.ThermalTransmittance') = 1.5"}
+{"id": "fzk-08", "model_id": "AC20-FZK-Haus", "question": "Find the reinforced concrete elements.", "relevant": "materials LIKE '%Stahlbeton%'"}
+{"id": "fzk-09", "model_id": "AC20-FZK-Haus", "question": "Show me the stair.", "relevant": "ifc_class = 'IfcStair'"}
+{"id": "fzk-10", "model_id": "AC20-FZK-Haus", "question": "Which beams are load-bearing?", "relevant": "ifc_class = 'IfcBeam' AND json_extract(psets, '$.Pset_BeamCommon.LoadBearing') = 1"}
+{"id": "fzk-11", "model_id": "AC20-FZK-Haus", "question": "Where are the railings?", "relevant": "ifc_class = 'IfcRailing'"}
+{"id": "fzk-12", "model_id": "AC20-FZK-Haus", "question": "Which floor slabs are there?", "relevant": "ifc_class = 'IfcSlab'"}
+{"id": "dup-01", "model_id": "Duplex_A_20110907", "question": "Which walls are exterior walls?", "relevant": "ifc_class LIKE 'IfcWall%' AND json_extract(psets, '$.Pset_WallCommon.IsExternal') = 1"}
+{"id": "dup-02", "model_id": "Duplex_A_20110907", "question": "Which walls are load-bearing?", "relevant": "ifc_class LIKE 'IfcWall%' AND json_extract(psets, '$.Pset_WallCommon.LoadBearing') = 1"}
+{"id": "dup-03", "model_id": "Duplex_A_20110907", "question": "Show the brick walls.", "relevant": "materials LIKE '%Masonry - Brick%'"}
+{"id": "dup-04", "model_id": "Duplex_A_20110907", "question": "Which doors lead outside?", "relevant": "ifc_class = 'IfcDoor' AND json_extract(psets, '$.Pset_DoorCommon.IsExternal') = 1"}
+{"id": "dup-05", "model_id": "Duplex_A_20110907", "question": "Find the skylights.", "relevant": "psets LIKE '%Skylight%'"}
+{"id": "dup-06", "model_id": "Duplex_A_20110907", "question": "Which floors have a wood finish?", "relevant": "ifc_class = 'IfcSlab' AND psets LIKE '%Finish Floor - Wood%'"}
+{"id": "dup-07", "model_id": "Duplex_A_20110907", "question": "Where are the ceramic tile floors?", "relevant": "materials LIKE '%Ceramic Tile%'"}
+{"id": "dup-08", "model_id": "Duplex_A_20110907", "question": "Which elements are on the foundation level?", "relevant": "storey = 'T/FDN'"}
+{"id": "dup-09", "model_id": "Duplex_A_20110907", "question": "Show the steel beams.", "relevant": "ifc_class = 'IfcBeam'"}
+{"id": "dup-10", "model_id": "Duplex_A_20110907", "question": "What is on the roof level?", "relevant": "storey = 'Roof'"}
+{"id": "dup-11", "model_id": "Duplex_A_20110907", "question": "Where are the kitchen cabinets?", "relevant": "name LIKE '%Cabinet%'"}
+{"id": "dup-12", "model_id": "Duplex_A_20110907", "question": "Which walls separate the two apartments?", "relevant": "psets LIKE '%Party Wall%'"}
+{"id": "dup-13", "model_id": "Duplex_A_20110907", "question": "Find the guard rails.", "relevant": "psets LIKE '%Guard Rail%'"}
+{"id": "dup-14", "model_id": "Duplex_A_20110907", "question": "Which windows are fixed and cannot be opened?", "relevant": "ifc_class = 'IfcWindow' AND psets LIKE '%M_Fixed%'"}
+{"id": "dup-15", "model_id": "Duplex_A_20110907", "question": "Show the concrete foundation walls.", "relevant": "psets LIKE '%Foundation - Concre%'"}
+{"id": "dup-16", "model_id": "Duplex_A_20110907", "question": "Where are the ceilings?", "relevant": "ifc_class = 'IfcCovering'"}
+{"id": "dup-17", "model_id": "Duplex_A_20110907", "question": "Where are the footings?", "relevant": "ifc_class = 'IfcFooting'"}
+{"id": "dup-18", "model_id": "Duplex_A_20110907", "question": "Which doors have glass panels?", "relevant": "ifc_class = 'IfcDoor' AND psets LIKE '%Single-Glass%'"}
+{"id": "dup-19", "model_id": "Duplex_A_20110907", "question": "Which interior walls are on the upper floor?", "relevant": "ifc_class LIKE 'IfcWall%' AND storey = 'Level 2' AND json_extract(psets, '$.Pset_WallCommon.IsExternal') = 0"}
+{"id": "ins-01", "model_id": "AC20-Institute-Var-2", "question": "Where are the desks?", "relevant": "name = 'Schreibtisch'"}
+{"id": "ins-02", "model_id": "AC20-Institute-Var-2", "question": "Find the chairs.", "relevant": "name = 'Stuhl'"}
+{"id": "ins-03", "model_id": "AC20-Institute-Var-2", "question": "Which walls are made of sand-lime brick?", "relevant": "ifc_class LIKE 'IfcWall%' AND materials LIKE '%Kalksandstein%'"}
+{"id": "ins-04", "model_id": "AC20-Institute-Var-2", "question": "Which elements are in the basement?", "relevant": "storey = 'Keller'"}
+{"id": "ins-05", "model_id": "AC20-Institute-Var-2", "question": "Show the windows on the second upper floor.", "relevant": "ifc_class = 'IfcWindow' AND storey = '2. Obergeschoss'"}
+{"id": "ins-06", "model_id": "AC20-Institute-Var-2", "question": "Where are the concrete columns?", "relevant": "ifc_class = 'IfcColumn'"}
+{"id": "ins-07", "model_id": "AC20-Institute-Var-2", "question": "Which elements are made of aluminium?", "relevant": "materials LIKE '%Aluminium%'"}
+{"id": "ins-08", "model_id": "AC20-Institute-Var-2", "question": "Where are the stairs?", "relevant": "ifc_class = 'IfcStair'"}
+{"id": "ins-09", "model_id": "AC20-Institute-Var-2", "question": "Show me the roof elements.", "relevant": "name LIKE 'Dach%'"}
+{"id": "ins-10", "model_id": "AC20-Institute-Var-2", "question": "Which doors are on the ground floor?", "relevant": "ifc_class = 'IfcDoor' AND storey = 'Erdgeschoss'"}
+{"id": "ins-11", "model_id": "AC20-Institute-Var-2", "question": "Which reinforced concrete slabs are there?", "relevant": "ifc_class = 'IfcSlab' AND materials LIKE '%Stahlbeton%'"}

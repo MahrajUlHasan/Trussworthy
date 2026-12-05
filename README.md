@@ -90,6 +90,33 @@ confidence on unfamiliar objects. Checked against the proxies' type names, confi
 about 320 to about 120: solar panels and cars now come back unsure instead of "furniture". Cabinet handles are still
 confidently called flow terminals.
 
+## Search the elements
+
+```bash
+python -m trussworthy.retrieval --db data/elements.db --index data/qdrant   # about 10 minutes on a laptop CPU
+python -m trussworthy.evaluate                                             # scores eval/golden.jsonl, logs to MLflow
+```
+
+Each element becomes a short text card (class, name, type, storey, materials, size, relationships and standard
+`Pset_*` properties). The cards are embedded with `BAAI/bge-small-en-v1.5` through fastembed and stored in a local
+Qdrant index; every search is limited to one model.
+
+`eval/golden.jsonl` holds 42 questions about three buildings. The right answers for each question are defined as an SQL
+condition on the element table, so they are exact and can be re-checked at any time. Retrieval is scored with hit@5,
+MRR@10 and nDCG@5, without any LLM calls.
+
+Baseline (dense search with `bge-small-en-v1.5`):
+
+| Building | Labels in | hit@5 | MRR@10 | nDCG@5 |
+|---|---|---|---|---|
+| Duplex (Revit) | English | 0.89 | 0.86 | 0.86 |
+| KIT house (Archicad) | German | 0.83 | 0.70 | 0.63 |
+| KIT office (Archicad) | German | 0.36 | 0.36 | 0.36 |
+| All 42 questions | | 0.74 | 0.68 | 0.66 |
+
+The English embedding model does not connect English questions to German labels ("chairs" and `Stuhl`, "basement" and
+`Keller`), and it reads IFC class names such as `IfcStair` poorly.
+
 ## Serve the classifier
 
 ```bash
