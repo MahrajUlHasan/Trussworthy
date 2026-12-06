@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
-from trussworthy.api import create_app
+from trussworthy.api import answer_model, create_app, search_pipeline
+from trussworthy.retrieval import ABSTAIN_BELOW
 from trussworthy.train import run
 
 
@@ -15,3 +16,17 @@ def test_classify(toy_elements, mlflow_tmp):
     assert [(p["label"], p["sure"]) for p in got] == [("IfcWall", True), ("IfcDoor", True)]
     assert all(0.5 < p["confidence"] <= 1 for p in got)
     assert client.post("/classify", json=[]).json() == []
+
+
+def test_ask(toy_elements, mlflow_tmp):
+    run(toy_elements, "logreg", use_names=False)
+    app = create_app()
+    door = {"model_id": "A", "global_id": "a1", "ifc_class": "IfcDoor", "storey": "Level 1", "text": "door", "score": ABSTAIN_BELOW + 1}
+    app.dependency_overrides[search_pipeline] = lambda: lambda question, model_id: [door]  # no index or models needed
+    app.dependency_overrides[answer_model] = lambda: lambda system, user: "The door [E:a1]."
+    client = TestClient(app)
+
+    got = client.post("/ask", json={"question": "Where is the door?", "model_id": "A"}).json()
+    assert got == {"answer": "The door [E:a1].", "abstained": False, "invalid_citations": [],
+                   "citations": [{"global_id": "a1", "ifc_class": "IfcDoor", "storey": "Level 1", "text": "door"}]}
+    assert client.post("/ask", json={"question": "", "model_id": "A"}).status_code == 422

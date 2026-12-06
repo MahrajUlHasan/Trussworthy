@@ -3,9 +3,10 @@
 An agentic AI copilot for BIM models in the open IFC format. It answers questions about a building model with citations,
 classifies generic `IfcBuildingElementProxy` elements, and checks design rules.
 
-**Status:** milestone 3 of 9. IFC files are parsed into a SQLite element table, an element classifier is trained,
-tracked in MLflow and served over an API, and elements can be searched by meaning. LLM answers with citations,
-agents and cloud deployment come next.
+**Status:** milestones 1–4 of 9. IFC files are parsed into a SQLite element table; an element classifier is trained,
+tracked in MLflow and served over an API; and questions about a model are answered by an LLM from retrieved elements
+(hybrid search, reranking, a confidence gate), with every citation checked in code. Agents, rule checks and cloud
+deployment come next.
 
 ## Setup
 
@@ -15,6 +16,13 @@ Requires Python 3.11+.
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
+```
+
+Answering questions (`/ask`, `evaluate --answers`) needs a free Gemini API key from Google AI Studio. Put it in a
+`.env` file at the repo root, which git ignores:
+
+```bash
+GEMINI_API_KEY=<your key>
 ```
 
 ## Ingest IFC files
@@ -95,21 +103,50 @@ confidently called flow terminals.
 ## Search the elements
 
 ```bash
-python -m trussworthy.retrieval --db data/elements.db --index data/qdrant   # about 30 minutes on a laptop CPU
-python -m trussworthy.evaluate [--model <fastembed model>]                 # scores eval/golden.jsonl, logs to MLflow
+python -m trussworthy.retrieval --db data/elements.db --index data/qdrant   # about 35 minutes on a laptop CPU
+python -m trussworthy.evaluate --rerankers <fastembed cross-encoders>      # the search ablation, logged to MLflow
 ```
 
 Each element becomes a short text card (class, name, type, storey, materials, size, relationships and standard
-`Pset_*` properties). The class is written both as words and as its IFC name, e.g. `stair (IfcStair)`. The cards are
-embedded with `jinaai/jina-embeddings-v2-base-de`, a German-English model, through fastembed and stored in a local
-Qdrant index; every search is limited to one model.
+`Pset_*` properties). The class is written both as words and as its IFC name, e.g. `stair (IfcStair)`. Every card
+gets two vectors in a local Qdrant index: a dense one from `jinaai/jina-embeddings-v2-base-de`, a German-English
+embedding model, and a BM25 keyword vector. A search is always limited to one model and runs in three steps:
 
-`eval/golden.jsonl` holds 42 questions about three buildings. The right answers for each question are defined as an SQL
-condition on the element table, so they are exact and can be re-checked at any time. Retrieval is scored with hit@5,
-MRR@10 and nDCG@5, without any LLM calls. The evaluation builds its own in-memory index of just those three buildings,
-so it doesn't need the full index and finishes in a few minutes.
+1. **Hybrid search**: dense and keyword search run side by side, and their results are merged with Reciprocal Rank
+   Fusion (RRF). Keep the top 30.
+2. **Rerank**: the cross-encoder `jinaai/jina-reranker-v2-base-multilingual` reads the question with each of the 30
+   cards and rescores them. Keep the top 6.
+3. **Confidence gate**: if even the best reranker score is low, answer "not enough evidence" instead of asking the LLM.
 
-Results (dense search, all 42 questions):
+`eval/golden.jsonl` holds 51 questions about three buildings: 42 with answers and 9 that the building can't answer
+(an elevator in a two-storey house; "Find the chairs" in a house with no furniture, although the same question has an
+answer in the office). The right answers are defined as an SQL condition on the element table, so they are exact and
+can be re-checked at any time. Search is scored with hit@5, MRR@10 and nDCG@5 on the 42, without any LLM calls. The
+evaluation builds its own in-memory index of just those three buildings, so it doesn't need the full index.
+
+**Ablation** (the same 42 questions; reranking time is for 30 cards on a laptop CPU):
+
+| Search | Reranker | hit@5 | MRR@10 | nDCG@5 | Rerank time |
+|---|---|---|---|---|---|
+| Dense | none | 0.86 | 0.78 | 0.73 | |
+| Hybrid (dense + BM25) | none | **0.88** | 0.82 | 0.74 | |
+| Hybrid | `ms-marco-MiniLM-L-6-v2` (English) | 0.86 | 0.80 | 0.75 | 0.4 s |
+| Hybrid | `jina-reranker-v2-base-multilingual` (used) | 0.86 | 0.84 | **0.82** | 2.4 s |
+| Hybrid | `bge-reranker-v2-m3` (int8) | **0.88** | **0.85** | 0.81 | 4.2 s |
+
+Keyword search finds exact words the dense model blurs ("aluminium"). The multilingual rerankers mostly improve the
+order: nDCG@5 rises from 0.74 to 0.82, so more of the top 5 are right answers, which matters because the LLM sees
+the top 6. They also fixed two questions nothing else could: "Which walls are load-bearing?" and "Show the windows on
+the second upper floor". The Jina reranker ranks as well as BGE in a little over half the time. The six questions it
+still misses include German technical terms (`Pfette`, `Stahlbeton`) and "Which elements are in the basement?", where
+the storey is called `Keller`.
+
+**The confidence gate is a weak signal on its own.** Reranker scores for unanswerable questions overlap with those of
+answerable ones: a cut-off that catches all 9 unanswerable questions also blocks 15 of the 42 answerable ones. The gate
+is therefore set leniently, at the score that still lets 90% of answerable questions through (it then catches 5 of the
+9), and the LLM is the second check: it is told to say so when the cards don't answer the question.
+
+Embedding models compared before the ablation (dense search only):
 
 | Embedding model | Class in cards | hit@5 | MRR@10 | nDCG@5 | hit@5, KIT office |
 |---|---|---|---|---|---|
@@ -122,28 +159,42 @@ The English model could not connect English questions to German labels ("chairs"
 `Keller`). Writing class names as words fixed "Where are the stairs?" but lost two other questions, so hit@5 stayed
 level while the ranking improved. The German-English model fixes most of the language misses. It costs about four
 times the embedding time of `bge-small` and ranks the English Duplex worse (nDCG@5 0.76 instead of 0.86 on that
-building), although it still finds a right answer for the same share of Duplex questions. With 42 questions, one question moves hit@5 by 0.024, so small differences are noise.
+building), although it still finds a right answer for the same share of Duplex questions. With 42 questions, one
+question moves hit@5 by 0.024, so small differences are noise.
 
-Per building, with `jina-embeddings-v2-base-de`:
+## Answer questions
 
-| Building | Labels in | hit@5 | MRR@10 | nDCG@5 |
-|---|---|---|---|---|
-| Duplex (Revit) | English | 0.89 | 0.82 | 0.76 |
-| KIT house (Archicad) | German | 0.83 | 0.72 | 0.69 |
-| KIT office (Archicad) | German | 0.82 | 0.76 | 0.73 |
+`POST /ask` (see the API below) runs the search pipeline, then `gemini-3.8-flash` answers from the 6 retrieved cards
+only. Every element it mentions must be cited as `[E:<GlobalId>]`, and code removes any citation that wasn't among the
+retrieved cards. Card text is escaped and marked as data in the prompt, since IFC names are free text.
 
-Six questions still miss. Two combine conditions ("interior walls on the upper floor"; "windows on the second upper
-floor", where it finds the storey but returns doors), one depends on a property near the end of long cards
-("load-bearing walls"), and three are about terms and materials it doesn't match (purlins named `Pfette`, aluminium,
-reinforced concrete). Keyword search, reranking and the SQL agent planned next suit these better than a single vector.
+```bash
+python -m trussworthy.evaluate --answers    # all 51 golden questions through the full pipeline and Gemini
+```
 
-## Serve the classifier
+This checks every answer's citations against the golden SQL, with no LLM judge. Latest run:
+
+| | |
+|---|---|
+| Answerable questions answered | 36 of 42 (86%) |
+| Cited elements that are right answers | 94% |
+| Unanswerable questions declined | 9 of 9 (5 by the gate, 4 by the LLM) |
+| Citations to elements that weren't retrieved | 0 |
+
+The six answerable questions without an answer are the four the gate blocks and two where search missed the right
+elements and Gemini said so instead of guessing. The 94% comes from two other search misses, where Gemini said
+"none of these cards match" but still cited the cards it was shown. Answers vary a little between runs, since Gemini
+runs at its default temperature.
+
+## Serve the API
 
 ```bash
 uvicorn trussworthy.api:create_app --factory    # run from the repo root; docs at http://127.0.0.1:8000/docs
 ```
 
 The API serves the finished MLflow run with the best known-class macro-F1; set `MODEL_RUN_ID` to pin another run.
+`/ask` needs the full search index (`python -m trussworthy.retrieval`) and loads its models on the first question,
+which takes a few seconds and about 2 GB of memory.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/classify -H "Content-Type: application/json" \
@@ -158,6 +209,22 @@ confidence passes that class's threshold:
 ```
 
 `GET /health` returns the run being served and its classes.
+
+```bash
+curl -X POST http://127.0.0.1:8000/ask -H "Content-Type: application/json" \
+  -d '{"question": "Where are the sinks?", "model_id": "Clinic_Architectural"}'
+```
+
+```json
+{"answer": "The model contains counter tops with sink holes on the following storeys:\n* First Floor: five counter tops ([E:0tIhQ6hmz02e5gznEed5gM], ...)\n* Second Floor: one counter top ([E:1WxvZRhNH0OPt6rkEt3QzF]).",
+ "abstained": false,
+ "citations": [{"global_id": "0tIhQ6hmz02e5gznEed5gM", "ifc_class": "IfcFurnishingElement", "storey": "First Floor", "text": "furnishing element (IfcFurnishingElement) ..."}, ...],
+ "invalid_citations": []}
+```
+
+A question the model can't answer ("Where is the swimming pool?") comes back with `"abstained": true` and "There is
+not enough evidence in this model to answer that." After the first question, answers take 3–7 seconds on a laptop:
+about 2.5 for reranking, the rest for Gemini.
 
 ## Data sources
 

@@ -1,15 +1,19 @@
-"""HTTP API that classifies IFC elements with a trained model.
+"""HTTP API that classifies IFC elements with a trained model and answers questions about a building model.
 
-Run from the repo root (where mlflow.db lives): uvicorn trussworthy.api:create_app --factory
+Run from the repo root (where mlflow.db and data/qdrant live): uvicorn trussworthy.api:create_app --factory
 """
 
 import os
+from functools import cache, partial
+from typing import Annotated
 
 import mlflow
 import pandas as pd
-from fastapi import FastAPI
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
 
+from trussworthy.ask import ask, gemini
+from trussworthy.retrieval import EMBEDDING_MODEL, RERANK_MODEL, SPARSE_MODEL, retrieve
 from trussworthy.train import EXPERIMENT, features, is_sure
 
 
@@ -37,6 +41,42 @@ class Prediction(BaseModel):
     label: str  # most likely class; "Other" means none of the known classes
     confidence: float
     sure: bool  # confident enough, by this class's held-out threshold, to suggest to a user
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=1, max_length=500)  # also caps what one request can cost in LLM tokens
+    model_id: str  # file name of the ingested IFC model, e.g. "Duplex_A_20110907"
+
+
+class Citation(BaseModel):
+    global_id: str
+    ifc_class: str
+    storey: str | None
+    text: str  # the element card the answer was based on
+
+
+class Answer(BaseModel):
+    answer: str
+    abstained: bool  # true when the best evidence was too weak to answer
+    citations: list[Citation]
+    invalid_citations: list[str]  # ids the LLM cited that were not among the retrieved cards; removed from the answer
+
+
+@cache
+def search_pipeline():
+    """The search index and models, loaded on the first /ask: about 2 GB of memory and several seconds."""
+    from fastembed import SparseTextEmbedding, TextEmbedding
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+    from qdrant_client import QdrantClient
+
+    # Requests run on a thread pool; the local index is only read here, so sharing it across threads is safe.
+    client = QdrantClient(path="data/qdrant", force_disable_check_same_thread=True)
+    return partial(retrieve, client, TextEmbedding(EMBEDDING_MODEL), SparseTextEmbedding(SPARSE_MODEL),
+                   TextCrossEncoder(RERANK_MODEL))
+
+
+def answer_model():
+    return gemini
 
 
 def best_run_id() -> str:
@@ -68,5 +108,10 @@ def create_app(run_id: str | None = None) -> FastAPI:
         labels, confidence = model.classes_[probs.argmax(axis=1)], probs.max(axis=1)
         sure = is_sure(labels, confidence, thresholds)
         return [Prediction(label=str(lb), confidence=float(c), sure=bool(s)) for lb, c, s in zip(labels, confidence, sure)]
+
+    @app.post("/ask")
+    def answer(q: Question, search: Annotated[object, Depends(search_pipeline)],
+               llm: Annotated[object, Depends(answer_model)]) -> Answer:
+        return Answer(**ask(q.question, q.model_id, search, llm))
 
     return app
