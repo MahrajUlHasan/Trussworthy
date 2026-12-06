@@ -40,3 +40,12 @@
 {"id": "ins-09", "model_id": "AC20-Institute-Var-2", "question": "Show me the roof elements.", "relevant": "name LIKE 'Dach%'"}
 {"id": "ins-10", "model_id": "AC20-Institute-Var-2", "question": "Which doors are on the ground floor?", "relevant": "ifc_class = 'IfcDoor' AND storey = 'Erdgeschoss'"}
 {"id": "ins-11", "model_id": "AC20-Institute-Var-2", "question": "Which reinforced concrete slabs are there?", "relevant": "ifc_class = 'IfcSlab' AND materials LIKE '%Stahlbeton%'"}
+{"id": "fzk-13", "model_id": "AC20-FZK-Haus", "question": "Where is the elevator?", "relevant": null}
+{"id": "fzk-14", "model_id": "AC20-FZK-Haus", "question": "Find the chairs.", "relevant": null}
+{"id": "fzk-15", "model_id": "AC20-FZK-Haus", "question": "Which elements are in the basement?", "relevant": null}
+{"id": "dup-20", "model_id": "Duplex_A_20110907", "question": "Where are the columns?", "relevant": null}
+{"id": "dup-21", "model_id": "Duplex_A_20110907", "question": "Where are the solar panels?", "relevant": null}
+{"id": "dup-22", "model_id": "Duplex_A_20110907", "question": "Where is the elevator?", "relevant": null}
+{"id": "ins-12", "model_id": "AC20-Institute-Var-2", "question": "Where are the footings?", "relevant": null}
+{"id": "ins-13", "model_id": "AC20-Institute-Var-2", "question": "Where are the solar panels?", "relevant": null}
+{"id": "ins-14", "model_id": "AC20-Institute-Var-2", "question": "Where is the elevator?", "relevant": null}

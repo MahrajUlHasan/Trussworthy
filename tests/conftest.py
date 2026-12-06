@@ -1,5 +1,6 @@
 import re
 import zlib
+from types import SimpleNamespace
 
 import mlflow
 import numpy as np
@@ -35,6 +36,41 @@ class FakeEmbedder:
 @pytest.fixture
 def fake_embedder() -> FakeEmbedder:
     return FakeEmbedder()
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", text.lower()))
+
+
+class FakeSparse:
+    """Keyword vectors like fastembed's BM25: one index per distinct word, so only shared words match."""
+
+    def _vector(self, text: str) -> SimpleNamespace:
+        indices = sorted({zlib.crc32(w.encode()) % 10_000 for w in _words(text)})
+        return SimpleNamespace(indices=np.array(indices), values=np.ones(len(indices)))
+
+    def passage_embed(self, texts):
+        return [self._vector(t) for t in texts]
+
+    def query_embed(self, text):
+        return [self._vector(text)]
+
+
+class FakeReranker:
+    """Scores a card by how many of the question's words it contains, like fastembed's TextCrossEncoder.rerank."""
+
+    def rerank(self, query, documents):
+        return [float(len(_words(query) & _words(d))) for d in documents]
+
+
+@pytest.fixture
+def fake_sparse() -> FakeSparse:
+    return FakeSparse()
+
+
+@pytest.fixture
+def fake_reranker() -> FakeReranker:
+    return FakeReranker()
 
 
 def element_row(**fields) -> dict:
