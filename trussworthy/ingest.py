@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS elements (
     n_connections INTEGER,  -- elements it is connected to (walls join walls)
     n_parts INTEGER,  -- parts it is assembled from (roofs, stairs, curtain walls)
     part_of_assembly INTEGER,  -- 1 if it is a part of another element (members, stair flights)
+    overall_width_m REAL,  -- doors and windows: IFC OverallWidth, which includes the lining (frame)
+    lining_thickness_m REAL,  -- doors and windows: lining thickness on each side, when the model gives it
     PRIMARY KEY (model_id, global_id)
 )
 """
@@ -85,6 +87,9 @@ def extract_elements(model: ifcopenshell.file) -> list[dict]:
             name: {k: v for k, v in props.items() if k != "id"}  # "id" is a file-internal step id
             for name, props in ue.get_psets(el).items()
         }
+        # IfcDoorLiningProperties / IfcWindowLiningProperties; exporters give them different names, so match the attribute.
+        lining = next((v for p in psets.values() if isinstance(v := p.get("LiningThickness"), float)), None)
+        width = getattr(el, "OverallWidth", None)
         rows.append({
             "global_id": el.GlobalId,
             "ifc_class": el.is_a(),
@@ -101,6 +106,8 @@ def extract_elements(model: ifcopenshell.file) -> list[dict]:
             "n_connections": len(el.ConnectedTo) + len(el.ConnectedFrom),
             "n_parts": sum(len(rel.RelatedObjects) for rel in el.IsDecomposedBy),
             "part_of_assembly": int(bool(el.Decomposes)),
+            "overall_width_m": width * to_m if width else None,
+            "lining_thickness_m": lining * to_m if lining else None,
         })
     return rows
 
@@ -117,7 +124,7 @@ def ingest(ifc_path: Path, db_path: Path) -> int:
             "INSERT INTO elements VALUES (:model_id, :global_id, :ifc_class, :name, :type_name,"
             " :predefined_type, :storey, :storey_elevation_m, :materials, :psets,"
             " :length_m, :width_m, :height_m, :z_min_m, :area_m2, :mesh_vertices,"
-            " :n_openings, :fills_opening, :n_connections, :n_parts, :part_of_assembly)",
+            " :n_openings, :fills_opening, :n_connections, :n_parts, :part_of_assembly, :overall_width_m, :lining_thickness_m)",
             rows,
         )
     con.close()

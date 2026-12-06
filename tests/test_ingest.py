@@ -64,6 +64,10 @@ def build_model(schema: str):
     ifcopenshell.api.feature.add_feature(f, feature=opening, element=wall)
     door = create(f, ifc_class="IfcDoor")
     ifcopenshell.api.feature.add_filling(f, opening=opening, element=door)
+    door.OverallWidth = 1000.0
+    lining = create(f, ifc_class="IfcDoorLiningProperties", name="Lining")
+    lining.LiningThickness = 50.0
+    ifcopenshell.api.pset.assign_pset(f, products=[door], pset=lining)
     stair = create(f, ifc_class="IfcStair")
     flight = create(f, ifc_class="IfcStairFlight")
     ifcopenshell.api.aggregate.assign_object(f, products=[flight], relating_object=stair)
@@ -98,6 +102,10 @@ def test_ingest(tmp_path, schema):
     assert size == pytest.approx([5.0, 0.2, 3.0, 3.0], abs=1e-6)  # the 30 degree rotation must not change the footprint
     assert w["area_m2"] == pytest.approx(2 * (5 * 0.2 + 5 * 3 + 0.2 * 3))  # surface of a 5 x 0.2 x 3 box
     assert w["mesh_vertices"] >= 8
+
+    d = rows[els["door"].GlobalId]
+    assert (d["overall_width_m"], d["lining_thickness_m"]) == (1.0, 0.05)  # mm normalized to meters
+    assert (w["overall_width_m"], w["lining_thickness_m"]) == (None, None)
 
     p = rows[els["proxy"].GlobalId]
     assert (p["ifc_class"], p["storey"], p["storey_elevation_m"], p["materials"], p["length_m"], p["mesh_vertices"]) == (
