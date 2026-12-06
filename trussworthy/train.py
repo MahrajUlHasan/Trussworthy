@@ -110,6 +110,14 @@ def is_sure(pred: np.ndarray, confidence: np.ndarray, thresholds: dict[str, floa
     return confidence >= np.array([thresholds.get(p, np.inf) for p in pred])
 
 
+def suggest(model, thresholds: dict[str, float], elements: pd.DataFrame) -> list[dict]:
+    """Most likely class of each element, its confidence, and whether that is sure enough to suggest to a person."""
+    probs = model.predict_proba(features(elements))
+    labels, confidence = model.classes_[probs.argmax(axis=1)], probs.max(axis=1)
+    sure = is_sure(labels, confidence, thresholds)
+    return [{"label": str(lb), "confidence": float(c), "sure": bool(s)} for lb, c, s in zip(labels, confidence, sure)]
+
+
 def run(df: pd.DataFrame, model: str, use_names: bool) -> dict:
     """Cross-validate one setup, refit it on all labelled elements, and log both to MLflow."""
     labelled = with_targets(df[df["label"] != PROXY])

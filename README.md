@@ -3,10 +3,11 @@
 An agentic AI copilot for BIM models in the open IFC format. It answers questions about a building model with citations,
 classifies generic `IfcBuildingElementProxy` elements, and checks design rules.
 
-**Status:** milestones 1–4 of 9. IFC files are parsed into a SQLite element table; an element classifier is trained,
-tracked in MLflow and served over an API; and questions about a model are answered by an LLM from retrieved elements
-(hybrid search, reranking, a confidence gate), with every citation checked in code. Agents, rule checks and cloud
-deployment come next.
+**Status:** milestones 1–5 of 9. IFC files are parsed into a SQLite element table; an element classifier is trained,
+tracked in MLflow and served over an API; questions about a model are answered by an LLM from retrieved elements
+(hybrid search, reranking, a confidence gate), with every citation checked in code; and a LangGraph supervisor routes
+questions to four tool-using agents (SQL, classifier, rule checks, search). Failed rule checks get LLM-drafted fixes
+that wait for a person's approval. The full evaluation, cloud deployment and monitoring come next.
 
 ## Setup
 
@@ -18,7 +19,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-Answering questions (`/ask`, `evaluate --answers`) needs a free Gemini API key from Google AI Studio. Put it in a
+Answering questions (`/ask`, `/chat`, `evaluate --answers`) needs a free Gemini API key from Google AI Studio. Put it in a
 `.env` file at the repo root, which git ignores:
 
 ```bash
@@ -49,6 +50,7 @@ Openings and other feature elements are skipped.
 | `n_openings`, `fills_opening` | Openings cut into the element; whether it sits in an opening (doors, windows) |
 | `n_connections` | Elements it is explicitly connected to |
 | `n_parts`, `part_of_assembly` | Parts it is assembled from (roofs, stairs); whether it is part of an assembly |
+| `overall_width_m`, `lining_thickness_m` | Doors and windows: IFC `OverallWidth` and the lining (frame) thickness, when the model gives it |
 
 Sizes come from the element's body geometry with openings ignored. Elements without a body get empty sizes. There is no
 volume column: many real meshes are open, and mesh volume is meaningless for them.
@@ -186,6 +188,72 @@ elements and Gemini said so instead of guessing. The 94% comes from two other se
 "none of these cards match" but still cited the cards it was shown. Answers vary a little between runs, since Gemini
 runs at its default temperature.
 
+## Check design rules
+
+Four checks run on one model at a time. Each rule has a written definition (what it checks, why, and its basis) that
+answers and fixes cite as `[R:<rule_id>]`.
+
+| Rule | Fails when | Failing elements in the 15 models |
+|---|---|---|
+| `door-width` | A door's clear width (`OverallWidth` minus the lining on both sides) is under 0.90 m, a configurable default. Without lining data the overall width is used and the finding is marked as an estimate | 170 doors in 6 models, 130 of them estimates |
+| `wall-fire-rating` | A wall has no `FireRating` in `Pset_WallCommon` | 2,632 walls |
+| `no-storey` | An element is not contained in any storey | 25 elements, all in the buildingSMART certification files |
+| `proxy` | An element is a generic `IfcBuildingElementProxy` | 584 proxies |
+
+A fifth check, spaces without a name or area, needs `IfcSpace` rows, which the parser doesn't extract yet.
+
+For each failing rule, Gemini drafts one fix from the rule definition and up to 8 failing elements, one per element type,
+so that a fix can target the type instead of every element. Proxy elements come with the classifier's suggestion.
+Citations in the draft are checked like answers. The draft is stored as a **pending proposal**, and nothing counts as
+fixed until a person approves it:
+
+```bash
+curl "http://127.0.0.1:8000/proposals?model_id=Duplex_A_20110907&status=pending"
+curl -X POST http://127.0.0.1:8000/proposals/1 -H "Content-Type: application/json" \
+  -d '{"status": "approved", "note": "Swap the 762 mm types for 915 mm"}'
+```
+
+A decision is final and timestamped (a second decision returns 409). `status=approved` lists the approved issues, which
+is the export. The IFC file itself is never changed. A rejected fix is drafted again the next time the rules run.
+
+## Ask the agents
+
+`POST /chat` hands the question to a LangGraph supervisor. Each turn it calls one agent, reads the result, and either
+calls another or finishes with a cited answer:
+
+| Agent | Tool | Used for |
+|---|---|---|
+| `sql` | Writes one SQLite query from the table schema and runs it | Counts, lists, sizes, anything exact |
+| `search` | The search pipeline from `/ask`, with the same confidence gate | Questions by meaning, where no exact filter fits |
+| `classifier` | The trained classifier and its per-class thresholds | What proxy elements probably are |
+| `rules` | The four rule checks and the fix drafter | What fails and what to fix |
+
+The LLM writes the SQL from the user's question, so it runs on an in-memory copy of that one model's rows, with only
+reads allowed, a 5-second limit, and at most 50 rows returned, flagged when the result was cut. The supervisor gets at
+most 4 agent calls per question. Citations in the answer must come from what the agents returned; others are removed
+and listed in `invalid_citations`. Agent calls use Gemini's low thinking level.
+
+A smoke test of 10 questions over 6 models (counts, door widths, fire ratings, proxies, rules, a missing elevator, a
+question in German) sent every question to a fitting first agent, and the answers matched the data after one fix: the
+supervisor had reported 50 walls when an SQL list was cut at 50 rows out of 57, which led to the truncation flag. Low
+thinking cut the median answer time from 33 s to 11.5 s (slowest 20 s) with the same routing. Questions that need
+several agents, or the first rules check on a model (one Gemini draft per failing rule), take longer. A measured
+routing evaluation comes in milestone 6.
+
+```bash
+curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
+  -d '{"question": "Which design rules fail in this model, and what should we fix?", "model_id": "Duplex_A_20110907"}'
+```
+
+```json
+{"answer": "Two design rules fail in this model:\n\n1. [R:door-width] (Door clear width): 12 doors fail due to having clear widths below the 0.90 m requirement (e.g., [E:1aj$VJZFn2TxepZUBcKp$i], ...). The proposed fix is to update the door type widths in the authoring tool or replace them with compliant door types.\n\n2. [R:wall-fire-rating] (Wall fire rating): 57 walls lack the `FireRating` property in `Pset_WallCommon` ... \n\nBoth drafted fixes currently wait for a person's approval.",
+ "invalid_citations": [],
+ "steps": [{"agent": "rules", "task": "Run all design-rule checks on the model and draft fixes.",
+            "result": [{"rule_id": "door-width", "title": "Door clear width", "failing": 12,
+                        "examples": [{"global_id": "1aj$VJZFn2TxepZUBcKp$i", "finding": "clear width 0.76 m (estimate: no lining data)"}, ...],
+                        "proposal": {"id": 1, "status": "pending", "fix": "To resolve the clear width violations under [R:door-width], update the door types ..."}}, ...]}]}
+```
+
 ## Serve the API
 
 ```bash
@@ -193,8 +261,9 @@ uvicorn trussworthy.api:create_app --factory    # run from the repo root; docs a
 ```
 
 The API serves the finished MLflow run with the best known-class macro-F1; set `MODEL_RUN_ID` to pin another run.
-`/ask` needs the full search index (`python -m trussworthy.retrieval`) and loads its models on the first question,
-which takes a few seconds and about 2 GB of memory.
+`/ask` and `/chat` need the full search index (`python -m trussworthy.retrieval`) and load its models on the first
+question, which takes a few seconds and about 2 GB of memory. `/chat` and `/proposals` also read and write
+`data/elements.db`.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/classify -H "Content-Type: application/json" \

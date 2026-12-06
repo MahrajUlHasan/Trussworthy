@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
+from test_agents import scripted
 
-from trussworthy.api import answer_model, create_app, search_pipeline
+from trussworthy.api import agent_model, answer_model, create_app, database, search_pipeline
 from trussworthy.retrieval import ABSTAIN_BELOW
 from trussworthy.train import run
 
@@ -30,3 +31,26 @@ def test_ask(toy_elements, mlflow_tmp):
     assert got == {"answer": "The door [E:a1].", "abstained": False, "invalid_citations": [],
                    "citations": [{"global_id": "a1", "ifc_class": "IfcDoor", "storey": "Level 1", "text": "door"}]}
     assert client.post("/ask", json={"question": "", "model_id": "A"}).status_code == 422
+
+
+def test_chat_and_fix_approval(toy_elements, mlflow_tmp, rules_db):
+    run(toy_elements, "logreg", use_names=False)  # the real classifier runs on the proxy
+    app = create_app()
+    llm, _ = scripted([{"agent": "rules", "task": "check the rules"},
+                       {"agent": "finish", "task": "done", "answer": "Four rules fail [R:door-width]; fixes wait for approval."}])
+    app.dependency_overrides.update({database: lambda: rules_db, agent_model: lambda: llm, search_pipeline: lambda: None})
+    client = TestClient(app)
+
+    got = client.post("/chat", json={"question": "What should we fix?", "model_id": "A"}).json()
+    assert got["answer"] == "Four rules fail [R:door-width]; fixes wait for approval."
+    assert [s["agent"] for s in got["steps"]] == ["rules"]
+    pending = client.get("/proposals", params={"model_id": "A", "status": "pending"}).json()
+    assert sorted(p["rule_id"] for p in pending) == ["door-width", "no-storey", "proxy", "wall-fire-rating"]
+
+    first = pending[0]["id"]
+    approved = client.post(f"/proposals/{first}", json={"status": "approved", "note": "ok"}).json()
+    assert (approved["status"], approved["note"]) == ("approved", "ok") and approved["decided_at"]
+    assert client.post(f"/proposals/{first}", json={"status": "rejected"}).status_code == 409  # decisions are final
+    assert client.post("/proposals/999", json={"status": "approved"}).status_code == 404
+    assert client.post(f"/proposals/{first}", json={"status": "maybe"}).status_code == 422
+    assert [p["id"] for p in client.get("/proposals", params={"model_id": "A", "status": "approved"}).json()] == [first]

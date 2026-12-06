@@ -1,4 +1,5 @@
 import re
+import sqlite3
 import zlib
 from types import SimpleNamespace
 
@@ -7,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from trussworthy.ingest import SCHEMA
 from trussworthy.train import EXPERIMENT, prepare
 
 
@@ -76,7 +78,7 @@ def fake_reranker() -> FakeReranker:
 def element_row(**fields) -> dict:
     """One `elements` table row with harmless defaults."""
     row = dict.fromkeys(["name", "type_name", "predefined_type", "storey", "storey_elevation_m", "materials", "length_m",
-                         "width_m", "height_m", "z_min_m", "area_m2", "mesh_vertices"])
+                         "width_m", "height_m", "z_min_m", "area_m2", "mesh_vertices", "overall_width_m", "lining_thickness_m"])
     row.update(model_id="A", ifc_class="IfcWall", psets="{}", n_openings=0, fills_opening=0, n_connections=0, n_parts=0,
                part_of_assembly=0)
     return {**row, **fields}
@@ -94,3 +96,28 @@ def toy_elements() -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=["ifc_class", "model_id", "name", "materials", "length_m", "width_m", "height_m"])
     return prepare(df.assign(type_name=None, storey_elevation_m=0.0, z_min_m=0.0, area_m2=None, mesh_vertices=None,
                              n_openings=0, fills_opening=0, n_connections=0, n_parts=0, part_of_assembly=0))
+
+
+RULE_ROWS = [
+    element_row(global_id="d1", ifc_class="IfcDoor", name="Narrow door", storey="L1", overall_width_m=0.9, lining_thickness_m=0.05),
+    element_row(global_id="d2", ifc_class="IfcDoor", name="Wide door", storey="L1", overall_width_m=1.2, lining_thickness_m=0.05),
+    element_row(global_id="d3", ifc_class="IfcDoor", name="Old door", storey="L1", overall_width_m=0.85),
+    element_row(global_id="w1", ifc_class="IfcWallStandardCase", storey="L1", psets='{"Pset_WallCommon": {"FireRating": "EI60"}}'),
+    element_row(global_id="w2", ifc_class="IfcWall", storey="L1", psets='{"Pset_WallCommon": {"IsExternal": true}}'),
+    element_row(global_id="w3", ifc_class="IfcWall", storey="L1"),
+    element_row(global_id="p1", ifc_class="IfcBuildingElementProxy", name="Box"),
+    element_row(global_id="x1", model_id="B", ifc_class="IfcDoor", storey="L1", overall_width_m=0.5),
+]
+
+
+@pytest.fixture
+def rules_db(tmp_path):
+    """An elements database file: model A fails every rule once or twice; model B has one narrow door."""
+    path = tmp_path / "elements.db"
+    con = sqlite3.connect(path)
+    con.execute(SCHEMA)
+    con.executemany(f"INSERT INTO elements ({', '.join(RULE_ROWS[0])}) VALUES ({', '.join(':' + c for c in RULE_ROWS[0])})",
+                    RULE_ROWS)
+    con.commit()
+    con.close()
+    return path

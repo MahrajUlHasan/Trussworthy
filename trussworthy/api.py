@@ -1,20 +1,24 @@
-"""HTTP API that classifies IFC elements with a trained model and answers questions about a building model.
+"""HTTP API that classifies IFC elements, answers questions about a building model, and records decisions on fixes.
 
-Run from the repo root (where mlflow.db and data/qdrant live): uvicorn trussworthy.api:create_app --factory
+Run from the repo root (where mlflow.db, data/elements.db and data/qdrant live): uvicorn trussworthy.api:create_app --factory
 """
 
 import os
+from contextlib import closing
 from functools import cache, partial
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Literal
 
 import mlflow
 import pandas as pd
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from trussworthy import rules
+from trussworthy.agents import build_graph, chat
 from trussworthy.ask import ask, gemini
 from trussworthy.retrieval import EMBEDDING_MODEL, RERANK_MODEL, SPARSE_MODEL, retrieve
-from trussworthy.train import EXPERIMENT, features, is_sure
+from trussworthy.train import EXPERIMENT, suggest
 
 
 class Element(BaseModel):
@@ -62,6 +66,35 @@ class Answer(BaseModel):
     invalid_citations: list[str]  # ids the LLM cited that were not among the retrieved cards; removed from the answer
 
 
+class Step(BaseModel):
+    agent: str  # sql, search, classifier or rules
+    task: str  # what the supervisor asked it to do
+    result: dict | list  # what it returned to the supervisor
+
+
+class ChatAnswer(BaseModel):
+    answer: str
+    invalid_citations: list[str]  # cited ids (E:… or R:…) that no agent returned; removed from the answer
+    steps: list[Step]
+
+
+class Proposal(BaseModel):
+    id: int
+    model_id: str
+    rule_id: str
+    global_ids: list[str]  # the failing elements the fix covers
+    fix: str
+    status: Literal["pending", "approved", "rejected"]
+    note: str | None
+    created_at: str
+    decided_at: str | None
+
+
+class Decision(BaseModel):
+    status: Literal["approved", "rejected"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
 @cache
 def search_pipeline():
     """The search index and models, loaded on the first /ask: about 2 GB of memory and several seconds."""
@@ -77,6 +110,15 @@ def search_pipeline():
 
 def answer_model():
     return gemini
+
+
+def agent_model():
+    # Low thinking: routing and SQL calls took 2-4x less time with the same decisions on the smoke questions.
+    return partial(gemini, thinking="low")
+
+
+def database() -> Path:
+    return Path("data/elements.db")
 
 
 def best_run_id() -> str:
@@ -104,14 +146,36 @@ def create_app(run_id: str | None = None) -> FastAPI:
     def classify(elements: list[Element]) -> list[Prediction]:
         if not elements:
             return []
-        probs = model.predict_proba(features(pd.DataFrame([e.model_dump() for e in elements])))
-        labels, confidence = model.classes_[probs.argmax(axis=1)], probs.max(axis=1)
-        sure = is_sure(labels, confidence, thresholds)
-        return [Prediction(label=str(lb), confidence=float(c), sure=bool(s)) for lb, c, s in zip(labels, confidence, sure)]
+        return [Prediction(**p) for p in suggest(model, thresholds, pd.DataFrame([e.model_dump() for e in elements]))]
 
     @app.post("/ask")
     def answer(q: Question, search: Annotated[object, Depends(search_pipeline)],
                llm: Annotated[object, Depends(answer_model)]) -> Answer:
         return Answer(**ask(q.question, q.model_id, search, llm))
+
+    @app.post("/chat")
+    def agent_chat(q: Question, search: Annotated[object, Depends(search_pipeline)],
+                   llm: Annotated[object, Depends(agent_model)], db: Annotated[Path, Depends(database)]) -> ChatAnswer:
+        """Answer with the agents; rule fixes they draft show up under /proposals."""
+        graph = build_graph(db, search, lambda rows: suggest(model, thresholds, pd.DataFrame(rows)), llm)
+        return ChatAnswer(**chat(graph, q.question, q.model_id))
+
+    @app.get("/proposals")
+    def list_proposals(model_id: str, db: Annotated[Path, Depends(database)],
+                       status: Literal["pending", "approved", "rejected"] | None = None) -> list[Proposal]:
+        """Fix proposals for a model, newest first. status=approved is the issue list to export."""
+        with closing(rules.open_db(db)) as con:
+            return [Proposal(**p) for p in rules.proposals(con, model_id, status)]
+
+    @app.post("/proposals/{proposal_id}")
+    def decide(proposal_id: int, decision: Decision, db: Annotated[Path, Depends(database)]) -> Proposal:
+        with closing(rules.open_db(db)) as con:
+            try:
+                proposal = rules.decide(con, proposal_id, decision.status, decision.note)
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+        if proposal is None:
+            raise HTTPException(404, f"no proposal {proposal_id}")
+        return Proposal(**proposal)
 
     return app
