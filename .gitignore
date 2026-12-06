@@ -10,3 +10,5 @@ mlruns/
 mlartifacts/
 # IFC models and generated databases stay local (sample-file licenses vary)
 data/
+# Secrets (API keys) stay local
+.env
