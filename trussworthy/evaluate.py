@@ -10,7 +10,7 @@ from pathlib import Path
 import mlflow
 from qdrant_client import QdrantClient
 
-from trussworthy.retrieval import EMBEDDING_MODEL, search
+from trussworthy.retrieval import EMBEDDING_MODEL, build_index, load_rows, search
 
 K = 5  # cut-off for hit and nDCG; MRR looks at the top 10
 
@@ -51,12 +51,16 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/elements.db"))
-    parser.add_argument("--index", type=Path, default=Path("data/qdrant"))
     parser.add_argument("--golden", type=Path, default=Path("eval/golden.jsonl"))
+    parser.add_argument("--model", default=EMBEDDING_MODEL, help="fastembed embedding model to score")
     args = parser.parse_args()
     golden = [json.loads(line) for line in args.golden.read_text(encoding="utf-8").splitlines() if line.strip()]
-    client, con = QdrantClient(path=str(args.index)), sqlite3.connect(args.db)
-    results = evaluate(client, TextEmbedding(EMBEDDING_MODEL), con, golden)
+    # Searches never leave their model, so indexing only the golden models (about 1,000 cards) gives the same scores
+    # as the full index, in a fraction of the time.
+    rows = [r for r in load_rows(args.db) if r["model_id"] in {q["model_id"] for q in golden}]
+    client, con, embedder = QdrantClient(":memory:"), sqlite3.connect(args.db), TextEmbedding(args.model)
+    build_index(client, rows, embedder)
+    results = evaluate(client, embedder, con, golden)
     client.close()
     con.close()
 
@@ -66,8 +70,8 @@ def main() -> None:
         by_model[r["model_id"]].append(r)
         print(f"{r['id']:7} hit {r['hit_at_5']:.0f}  rr {r['mrr_at_10']:.2f}  ndcg {r['ndcg_at_5']:.2f}  {r['question']}")
     mlflow.set_experiment("retrieval")
-    with mlflow.start_run(run_name=EMBEDDING_MODEL.split("/")[-1]):
-        mlflow.log_params({"embedding_model": EMBEDDING_MODEL, "questions": len(results), "search": "dense"})
+    with mlflow.start_run(run_name=args.model.split("/")[-1]):
+        mlflow.log_params({"embedding_model": args.model, "questions": len(results), "search": "dense"})
         mlflow.log_metrics({m: mean(results, m) for m in metrics})
         for model_id, rs in by_model.items():  # the German models vs the English one
             mlflow.log_metrics({f"{m}.{model_id}": mean(rs, m) for m in metrics})
