@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import re
+import shutil
 import sqlite3
 import uuid
 from pathlib import Path
@@ -9,13 +11,15 @@ from pathlib import Path
 from qdrant_client import QdrantClient, models
 
 COLLECTION = "elements"
-EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
-PSET_CHARS = 400  # standard property sets can be long; the embedding model only reads ~512 tokens anyway
+EMBEDDING_MODEL = "jinaai/jina-embeddings-v2-base-de"  # German-English; best on eval/golden.jsonl, see README
+PSET_CHARS = 400  # standard property sets can be long, and a long tail of properties dilutes the card's vector
 
 
 def card(row: dict) -> str:
     """A readable description of one element: the text that gets embedded and later cited."""
-    parts = [f"{row['ifc_class'].replace('StandardCase', '')} \"{row['name'] or ''}\""]
+    code = re.sub(r"(StandardCase|ElementedCase)$", "", row["ifc_class"])
+    words = re.sub(r"(?<!^)(?=[A-Z])", " ", code.removeprefix("Ifc")).lower()  # embedding models read "stair", not "IfcStair"
+    parts = [f"{words} ({code}) \"{row['name'] or ''}\""]
     if row["type_name"]:
         parts.append(f"type \"{row['type_name']}\"")
     if row["storey"]:
@@ -85,6 +89,10 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=Path("data/elements.db"))
     parser.add_argument("--index", type=Path, default=Path("data/qdrant"))
     args = parser.parse_args()
+    # Qdrant's local mode on Windows can't delete a collection whose files it holds open, and then silently reloads the
+    # old points into the "new" collection. Rebuilding from an empty folder avoids that; a Qdrant server doesn't need it.
+    if args.index.exists():
+        shutil.rmtree(args.index)
     client = QdrantClient(path=str(args.index))
     print(f"indexed {build_index(client, load_rows(args.db), TextEmbedding(EMBEDDING_MODEL))} elements into {args.index}")
     client.close()

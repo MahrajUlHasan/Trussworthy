@@ -3,7 +3,9 @@
 An agentic AI copilot for BIM models in the open IFC format. It answers questions about a building model with citations,
 classifies generic `IfcBuildingElementProxy` elements, and checks design rules.
 
-**Status:** milestone 1 of 9. IFC files can be parsed into a SQLite element table. ML, retrieval, agents and cloud deployment come next.
+**Status:** milestone 3 of 9. IFC files are parsed into a SQLite element table, an element classifier is trained,
+tracked in MLflow and served over an API, and elements can be searched by meaning. LLM answers with citations,
+agents and cloud deployment come next.
 
 ## Setup
 
@@ -93,29 +95,47 @@ confidently called flow terminals.
 ## Search the elements
 
 ```bash
-python -m trussworthy.retrieval --db data/elements.db --index data/qdrant   # about 10 minutes on a laptop CPU
-python -m trussworthy.evaluate                                             # scores eval/golden.jsonl, logs to MLflow
+python -m trussworthy.retrieval --db data/elements.db --index data/qdrant   # about 30 minutes on a laptop CPU
+python -m trussworthy.evaluate [--model <fastembed model>]                 # scores eval/golden.jsonl, logs to MLflow
 ```
 
 Each element becomes a short text card (class, name, type, storey, materials, size, relationships and standard
-`Pset_*` properties). The cards are embedded with `BAAI/bge-small-en-v1.5` through fastembed and stored in a local
+`Pset_*` properties). The class is written both as words and as its IFC name, e.g. `stair (IfcStair)`. The cards are
+embedded with `jinaai/jina-embeddings-v2-base-de`, a German-English model, through fastembed and stored in a local
 Qdrant index; every search is limited to one model.
 
 `eval/golden.jsonl` holds 42 questions about three buildings. The right answers for each question are defined as an SQL
 condition on the element table, so they are exact and can be re-checked at any time. Retrieval is scored with hit@5,
-MRR@10 and nDCG@5, without any LLM calls.
+MRR@10 and nDCG@5, without any LLM calls. The evaluation builds its own in-memory index of just those three buildings,
+so it doesn't need the full index and finishes in a few minutes.
 
-Baseline (dense search with `bge-small-en-v1.5`):
+Results (dense search, all 42 questions):
+
+| Embedding model | Class in cards | hit@5 | MRR@10 | nDCG@5 | hit@5, KIT office |
+|---|---|---|---|---|---|
+| `bge-small-en-v1.5` (English, 384 numbers) | `IfcStair` | 0.74 | 0.68 | 0.66 | 0.36 |
+| `bge-small-en-v1.5` | `stair (IfcStair)` | 0.74 | 0.72 | 0.69 | 0.55 |
+| `paraphrase-multilingual-MiniLM-L12-v2` (50 languages, 384) | `stair (IfcStair)` | 0.79 | 0.77 | 0.72 | 0.73 |
+| `jina-embeddings-v2-base-de` (German-English, 768) | `stair (IfcStair)` | **0.86** | **0.78** | **0.73** | **0.82** |
+
+The English model could not connect English questions to German labels ("chairs" and `Stuhl`, "basement" and
+`Keller`). Writing class names as words fixed "Where are the stairs?" but lost two other questions, so hit@5 stayed
+level while the ranking improved. The German-English model fixes most of the language misses. It costs about four
+times the embedding time of `bge-small` and ranks the English Duplex worse (nDCG@5 0.76 instead of 0.86 on that
+building), although it still finds a right answer for the same share of Duplex questions. With 42 questions, one question moves hit@5 by 0.024, so small differences are noise.
+
+Per building, with `jina-embeddings-v2-base-de`:
 
 | Building | Labels in | hit@5 | MRR@10 | nDCG@5 |
 |---|---|---|---|---|
-| Duplex (Revit) | English | 0.89 | 0.86 | 0.86 |
-| KIT house (Archicad) | German | 0.83 | 0.70 | 0.63 |
-| KIT office (Archicad) | German | 0.36 | 0.36 | 0.36 |
-| All 42 questions | | 0.74 | 0.68 | 0.66 |
+| Duplex (Revit) | English | 0.89 | 0.82 | 0.76 |
+| KIT house (Archicad) | German | 0.83 | 0.72 | 0.69 |
+| KIT office (Archicad) | German | 0.82 | 0.76 | 0.73 |
 
-The English embedding model does not connect English questions to German labels ("chairs" and `Stuhl`, "basement" and
-`Keller`), and it reads IFC class names such as `IfcStair` poorly.
+Six questions still miss. Two combine conditions ("interior walls on the upper floor"; "windows on the second upper
+floor", where it finds the storey but returns doors), one depends on a property near the end of long cards
+("load-bearing walls"), and three are about terms and materials it doesn't match (purlins named `Pfette`, aluminium,
+reinforced concrete). Keyword search, reranking and the SQL agent planned next suit these better than a single vector.
 
 ## Serve the classifier
 

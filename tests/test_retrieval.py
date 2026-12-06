@@ -21,9 +21,10 @@ ROWS = [
 
 def test_card():
     text = card(ROWS[0])
-    assert text.startswith('IfcWall "Wall 1", on storey Level 1. Materials: Concrete. Size 5.00 x 0.20 x 3.00 m. Has 1 openings.')
+    assert text.startswith('wall (IfcWall) "Wall 1", on storey Level 1. Materials: Concrete. Size 5.00 x 0.20 x 3.00 m. Has 1 openings.')
     assert "Pset_WallCommon.IsExternal=True" in text
     assert "FireRating" not in text and "Warranty" not in text  # empty values and vendor property sets are left out
+    assert card(element_row(ifc_class="IfcBuildingElementProxy")).startswith("building element proxy (IfcBuildingElementProxy)")
 
 
 def test_search_stays_inside_one_model(fake_embedder):
