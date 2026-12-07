@@ -3,11 +3,12 @@
 An agentic AI copilot for BIM models in the open IFC format. It answers questions about a building model with citations,
 classifies generic `IfcBuildingElementProxy` elements, and checks design rules.
 
-**Status:** milestones 1–5 of 9. IFC files are parsed into a SQLite element table; an element classifier is trained,
+**Status:** milestones 1–6 of 9. IFC files are parsed into a SQLite element table; an element classifier is trained,
 tracked in MLflow and served over an API; questions about a model are answered by an LLM from retrieved elements
 (hybrid search, reranking, a confidence gate), with every citation checked in code; and a LangGraph supervisor routes
 questions to four tool-using agents (SQL, classifier, rule checks, search). Failed rule checks get LLM-drafted fixes
-that wait for a person's approval. The full evaluation, cloud deployment and monitoring come next.
+that wait for a person's approval. An evaluation script scores search, answers and agents on golden questions and
+fails when quality drops below set thresholds. Cloud deployment, CI/CD and monitoring come next.
 
 ## Setup
 
@@ -229,7 +230,8 @@ calls another or finishes with a cited answer:
 | `rules` | The four rule checks and the fix drafter | What fails and what to fix |
 
 The LLM writes the SQL from the user's question, so it runs on an in-memory copy of that one model's rows, with only
-reads allowed, a 5-second limit, and at most 50 rows returned, flagged when the result was cut. The supervisor gets at
+reads allowed, a 5-second limit, and at most 50 rows returned, with the exact row count and a flag when the result
+was cut. The supervisor gets at
 most 4 agent calls per question. Citations in the answer must come from what the agents returned; others are removed
 and listed in `invalid_citations`. Agent calls use Gemini's low thinking level.
 
@@ -237,8 +239,8 @@ A smoke test of 10 questions over 6 models (counts, door widths, fire ratings, p
 question in German) sent every question to a fitting first agent, and the answers matched the data after one fix: the
 supervisor had reported 50 walls when an SQL list was cut at 50 rows out of 57, which led to the truncation flag. Low
 thinking cut the median answer time from 33 s to 11.5 s (slowest 20 s) with the same routing. Questions that need
-several agents, or the first rules check on a model (one Gemini draft per failing rule), take longer. A measured
-routing evaluation comes in milestone 6.
+several agents, or the first rules check on a model (one Gemini draft per failing rule), take longer. The measured
+evaluation is in the next section.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
@@ -253,6 +255,53 @@ curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
                         "examples": [{"global_id": "1aj$VJZFn2TxepZUBcKp$i", "finding": "clear width 0.76 m (estimate: no lining data)"}, ...],
                         "proposal": {"id": 1, "status": "pending", "fix": "To resolve the clear width violations under [R:door-width], update the door types ..."}}, ...]}]}
 ```
+
+## Evaluate
+
+```bash
+python -m trussworthy.evaluate             # search ablation on the golden questions; no LLM calls, ~4 min
+python -m trussworthy.evaluate --answers   # /ask on the 51 golden questions, ~12 min
+python -m trussworthy.evaluate --agents    # /chat on 71 questions, with an LLM judge, ~20 min
+```
+
+Each mode logs its runs to MLflow and compares its metrics with [`eval/thresholds.json`](eval/thresholds.json). If any
+metric misses, it exits with code 1, so it can fail a CI build. The thresholds sit about one question below the
+measured results, so a single noisy question doesn't fail a build.
+
+The agent run uses the 51 golden questions plus the 20 in `eval/agents.jsonl`: counts, rule checks, proxy
+classification and a two-part question, over 7 models. Each question lists the agents that are a right first call.
+Count questions pass when the answer contains the right number, which comes from the question's SQL. An LLM judge
+(Gemini) checks whether every claim in an answer is backed by what the agents returned. The agents run as the API runs
+them, on a copy of the database, so the drafted fixes don't touch the real one.
+
+| Metric | First run | Final run | Gate |
+|---|---|---|---|
+| Routing: first agent is a right one | 100% | 98.6% (70/71) | ≥ 95% |
+| Exact counts | 13/14 | 13/13 | ≥ 84% |
+| Answerable questions answered with citations | 95.8% | 95.9% | ≥ 90% |
+| Cited elements that are right answers | 97.0% | 97.1% | ≥ 93% |
+| Unanswerable questions declined | 9/9 | 9/9 | ≥ 75% |
+| Citations removed as invalid | 3.5% | 0% | ≤ 2% |
+| Faithfulness (LLM judge) | 94.4% | 98.6% | ≥ 93% |
+| Agent calls per question | 1.78 | 1.58 | |
+| Answer time, median / 95th percentile | 11.4 / 26.6 s | 13.1 / 26.9 s | p95 ≤ 40 s |
+
+The first run failed the gate, and the misses showed three problems:
+- **Real citations were removed.** The citation check only knew the `global_id` column, so ids that came back as
+  `GROUP_CONCAT(global_id)` were stripped. That also made two good answers look like refusals. A citation now counts
+  as valid when its id appears anywhere in what the agents returned.
+- **Miscounted lists.** The supervisor counted long lists itself and got it wrong ("18 roof slabs" for 21), and a
+  prompt rule didn't stop it. SQL results now carry the exact row count.
+- **A mislabelled question.** "Do the walls have a fire rating?" was marked as a count question, so a correct "none
+  of them" failed the number check.
+
+In the final run, the one routing miss and one of the two unanswered questions were a single request that failed on a
+dropped connection, which counts as wrong. The other unanswered question asked for purlins in a German model, where
+they are called `Pfette`, and the SQL agent only searched English words. On the 42 answerable golden questions, `/chat`
+answered 40 with 96% of citations right, against 36 and 94% for `/ask`, because SQL can list every match where search
+returns six cards. The judge is the same Gemini model that wrote the answers, so it may be lenient. Every answer it
+flagged across the three runs, apart from the failed request, was checked by hand and had a real problem: a wrong
+count, or a claim about all rows when only the first 50 were shown.
 
 ## Serve the API
 

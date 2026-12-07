@@ -1,0 +1,8 @@
+{
+  "retrieval": {"min": {"hit_at_5": 0.83, "mrr_at_10": 0.81, "ndcg_at_5": 0.79}},
+  "answers": {"min": {"answered_rate": 0.8, "citation_precision": 0.9, "declined_rate": 0.75},
+              "max": {"invalid_citation_rate": 0.02}},
+  "agents": {"min": {"routing_accuracy": 0.95, "exact_match": 0.84, "answered_rate": 0.9, "citation_precision": 0.93,
+                     "declined_rate": 0.75, "faithfulness": 0.93},
+             "max": {"invalid_citation_rate": 0.02, "latency_p95_s": 40}}
+}
