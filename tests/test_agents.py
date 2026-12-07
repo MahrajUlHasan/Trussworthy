@@ -47,10 +47,11 @@ def test_fixes_wait_for_a_decision(rules_db):
 
 
 def test_sql_is_read_only_and_sees_one_model(rules_db, tmp_path, monkeypatch):
-    assert run_sql(rules_db, "A", "SELECT count(*) FROM elements") == {"columns": ["count(*)"], "rows": [[7]], "truncated": False}
+    assert run_sql(rules_db, "A", "SELECT count(*) FROM elements") == {"columns": ["count(*)"], "rows": [[7]], "row_count": 1,
+                                                                      "truncated": False}
     monkeypatch.setattr(agents, "MAX_ROWS", 2)
     assert run_sql(rules_db, "A", "SELECT global_id FROM elements") == {"columns": ["global_id"], "rows": [["d1"], ["d2"]],
-                                                                       "truncated": True}
+                                                                       "row_count": 7, "truncated": True}
     for bad in ("DELETE FROM elements", f"ATTACH DATABASE '{tmp_path / 'x.db'}' AS x", "SELECT 1; DROP TABLE elements",
                 "PRAGMA table_info(elements)", "SELECT * FROM src.elements"):
         assert "error" in run_sql(rules_db, "A", bad), bad
@@ -110,6 +111,14 @@ def test_sql_agent_retries_with_the_error(rules_db):
     assert "error" in got["steps"][0]["result"] and got["steps"][1]["result"]["rows"] == [[3]]
     second_sql_prompt = [user for system, user, _ in calls if system == SQL_SYSTEM][1]
     assert "Earlier query: SELEC nonsense" in second_sql_prompt and "It failed with" in second_sql_prompt
+
+
+def test_ids_anywhere_in_a_result_are_citable(rules_db):
+    llm, _ = scripted([{"agent": "sql", "task": "list walls"}, {"agent": "finish", "task": "done", "answer": "[E:w2] [E:w3] [E:w]."}],
+                      queries=["SELECT count(*) AS n, group_concat(global_id) AS ids FROM elements WHERE ifc_class LIKE 'IfcWall%'"])
+    got = chat(build_graph(rules_db, None, None, llm), "Which walls are there?", "A")
+    assert got["steps"][0]["result"]["rows"] == [[3, "w1,w2,w3"]]
+    assert (got["answer"], got["invalid_citations"]) == ("[E:w2] [E:w3] .", ["E:w"])  # "w" is only part of an id
 
 
 def test_search_gate_and_missing_answer(rules_db):
